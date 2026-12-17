@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -25,6 +26,7 @@ type Scenario struct {
 	IgnoreState []string `json:"ignore_state,omitempty"`
 
 	autoEnd bool    // no ticks given: stop when every step is settled
+	shots   bool    // some step takes a screenshot, so the game must render
 	all     []*Step // every step, nested ones included, by Index
 }
 
@@ -40,6 +42,7 @@ type Step struct {
 	Expect  string          `json:"expect,omitempty"`
 	When    string          `json:"when,omitempty"`
 	Quit    bool            `json:"expect_quit,omitempty"`
+	Shot    string          `json:"shot,omitempty"`
 	Op      string          `json:"op,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Within  int             `json:"within,omitempty"`
@@ -105,6 +108,7 @@ func (s *Scenario) prepare(steps []Step, name string, limit int) (int, error) {
 		step := &steps[i]
 		step.path = fmt.Sprintf("%s[%d]", name, i)
 		step.Index = len(s.all)
+		s.shots = s.shots || step.Shot != ""
 		s.all = append(s.all, step)
 		after, err := s.prepare(step.Then, step.path+".then", 0)
 		if err != nil {
@@ -121,6 +125,8 @@ func (s *Scenario) prepare(steps []Step, name string, limit int) (int, error) {
 	}
 	return end, nil
 }
+
+var shotName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // holds is how many ticks an input stays down.
 func (s *Step) holds() int {
@@ -166,19 +172,28 @@ func (s *Step) validateTest(target string) error {
 // validate checks one step, fills defaults and returns the last tick it needs.
 func (s *Step) validate() (int, error) {
 	kinds := 0
-	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != "", s.Quit} {
+	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != "", s.Quit, s.Shot != ""} {
 		if set {
 			kinds++
 		}
 	}
 	if kinds != 1 {
-		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect, expect_quit")
+		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect, expect_quit, shot")
 	}
 	if s.At < 0 || s.For < 0 || s.Within < 0 {
 		return 0, errors.New("at, for and within must not be negative")
 	}
 	if len(s.Then) > 0 && (s.Expect == "" && s.When == "" || s.Quit) {
 		return 0, errors.New("then belongs on an expect or a when")
+	}
+	if s.Shot != "" {
+		if !shotName.MatchString(s.Shot) {
+			return 0, errors.New("a shot's name uses only letters, digits, - and _")
+		}
+		if s.For != 0 || s.When != "" || s.Op != "" || len(s.Value) > 0 || s.Within != 0 {
+			return 0, errors.New("shot takes only at")
+		}
+		return s.At + 1, nil // it is saved after that tick is drawn
 	}
 	if s.Quit {
 		if s.For != 0 || s.When != "" || s.Op != "" || len(s.Value) > 0 {

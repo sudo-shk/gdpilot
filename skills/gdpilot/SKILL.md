@@ -102,6 +102,7 @@ gdpilot inspect                        # actions, clickable controls, node tree,
 gdpilot inspect --find enemy           # filter by name, script, group or class
 gdpilot inspect --node Player          # variables, methods, signals, connections
 gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to tick 200
+gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
 ```
 
 ## Prove that it works
@@ -137,6 +138,9 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 - `value` is JSON: vectors are `[x, y]`. For anything else, `gdpilot inspect --node` shows how it is written.
 - `then` holds steps that start once an `expect` or `when` comes true, with `at` counted from that
   moment. Use it whenever the order of events matters. It can be nested.
+- `{"at": 60, "shot": "level1"}` saves `shots/<scenario>-level1.png` (set the folder with `--shots`).
+  Look at every new screen and after visual changes: positions and sizes alone do not show overlap,
+  unreadable colors or something drawn in the wrong place.
 - `{"at": 5, "click": "text:Quit"}, {"at": 5, "expect_quit": true, "within": 30}` checks that the game quits.
 - A run ends as soon as every step is settled, so a generous `within` costs nothing when things work.
   Set `"ticks"` to run for an exact time.
@@ -158,4 +162,5 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 - Give nodes made in code a `name`, or they can only be found as `@Node@12`.
 - A gamepad cannot press menu buttons until you bind it: `gdpilot input ui_accept Enter Space "Kp Enter" pad:a`.
   This replaces all of Godot's bindings for `ui_accept`, so list every one you want to keep.
-- There are no screenshots. Check layout with the positions and sizes that `inspect` reports.
+- Screenshots need Xvfb or sway installed, and use the Compatibility renderer, so 3D lighting and
+  shaders can look different from the editor. Layout and text are reliable.

@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -108,4 +111,22 @@ func TestDriftNamesTheValue(t *testing.T) {
 		rep.Drift[0].Values[0].State != "/root/Main:model" || rep.Drift[0].Values[1].State != "/root/Main:wall_clock" {
 		t.Fatalf("drift: %+v", rep.Drift)
 	}
+}
+
+func TestWarnsAboutACustomMainLoop(t *testing.T) {
+	dir := project(t, map[string]string{"loop.gd": "class_name MyLoop\nextends SceneTree\n"})
+	config := filepath.Join(dir, "project.godot")
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "[application]\n", "[application]\n\nrun/main_loop_type=\"MyLoop\"\n", 1))
+	if err := os.WriteFile(config, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	if _, err := run(context.Background(), []string{"check", "--project", dir}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, stderr.String(), "replaces the main loop with MyLoop")
 }

@@ -81,6 +81,7 @@ Lists input actions, clickable controls (each with a target that `click` accepts
 gdpilot inspect --at 120                        # later in the game
 gdpilot inspect start_run.json --find enemy     # after playing a scenario's inputs
 gdpilot inspect --node Player                   # variables, methods, signals, connections
+gdpilot inspect --shot now.png                  # and a screenshot of the same moment
 ```
 
 `--find` matches a node's name, script file, group or class, including parent classes.
@@ -165,12 +166,24 @@ run ends when every step is settled.
 | `when` | Added to any input above, with `op`, `value` and `within`: waits for the condition, and fails if it never comes true |
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |
 | `then` | Added to an `expect` or `when`: steps that start once it comes true, with `at` counted from that tick |
+| `shot` | Save a screenshot named this, to `--shots DIR` (default `shots`). See [Screenshots](#screenshots) |
 | `expect_quit` | `true`: the game must quit, `within` that many ticks |
 
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
 Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`).
 
 A run fails on a failed expectation, any engine or script error, a crash, a timeout or a bad exit.
+
+## Screenshots
+
+Headless Godot draws nothing, so runs with a `shot` step, and `inspect --shot`, render instead: in a
+hidden virtual display that gdpilot starts and stops, never on your screen. It needs `Xvfb` or
+`sway` on your `PATH`; on Ubuntu, `apt install xvfb`. Linux only for now.
+
+- Rendering uses the Compatibility renderer, which works without a GPU. Projects made for Forward+
+  or Mobile can look different, mostly in 3D lighting and shaders.
+- Runs that take screenshots are slower, so only those render; every other run stays headless.
+- With `--repeat`, only the first run of each seed saves its pictures.
 
 ## Determinism
 
@@ -189,8 +202,9 @@ Expect matching runs on the same machine and build only. Common causes of drift:
 
 ## Limits
 
-- No screenshots: headless Godot uses a dummy renderer.
-- Projects with a custom main loop type are not supported, because the runner is the main loop.
+- Screenshots need a virtual display and use the Compatibility renderer: see [Screenshots](#screenshots).
+- A custom main loop (`application/run/main_loop_type`) is replaced by the runner, so its code does not
+  run. gdpilot warns when a project has one.
 - The import step writes `.godot/`, `.import` and `.uid` files, as opening the editor would.
 - Scenarios run your game's code with your permissions. Only `user://` is isolated.
 

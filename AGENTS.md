@@ -13,7 +13,8 @@ mise exec -- go test -count=1 .      # needs godot on PATH, about a minute
 ## Layout
 
 - `main.go`: flags and commands. Each command has its own file: `check.go`, `inspect.go`, `scene.go`, `api.go`, `input.go`, `skill.go`, and `swarm.go` for `play` and `swarm`.
-- `engine.go`: starts Godot, isolates `user://`, imports, and reads results.
+- `engine.go`: starts Godot, isolates `user://`, imports, and reads results. `display.go`: the hidden
+  display that screenshots render to.
 - `runner.gd`: runs inside the game as its main loop. Go passes it JSON and reads JSON back; change `protocolVersion` and `PROTOCOL` together.
 - `scene_edit.gd`: scene reading and editing. `input_map.gd`: key bindings. `docs.gd`: exports Godot's documentation.
 - `testdata/platformer`: the game the tests play. `testdata/bad`: scenarios that must fail.

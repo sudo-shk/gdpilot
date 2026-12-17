@@ -48,6 +48,8 @@ var frames := 0
 var total := 0
 var events: Dictionary = {}      # tick -> Array of input Callables
 var expects: Array[Dictionary] = []
+var shots: Array[String] = []  # screenshots saved
+var shots_pending := 0
 var follow_ups: Array[Dictionary] = []  # `then` steps of what just came true
 var waiting: Array[Dictionary] = []  # inputs with a `when` that has not come true
 var expect_results: Array[Dictionary] = []
@@ -73,7 +75,8 @@ func _init() -> void:
 
 
 func _initialize() -> void:
-	root.tree_entered.connect(_resize_window, CONNECT_ONE_SHOT)
+	if DisplayServer.get_name() == "headless":
+		root.tree_entered.connect(_resize_window, CONNECT_ONE_SHOT)
 	if scenario.has("edit"):
 		var editor: RefCounted = load(get_script().resource_path.get_base_dir().path_join("scene_edit.gd")).new()
 		editor.errors = errors
@@ -135,6 +138,24 @@ func _schedule(step: Dictionary) -> void:
 	elif step.has("click"):
 		_on(at, _mouse.bind(step.click, true))
 		_on(at + hold, _mouse.bind(step.click, false))
+	elif step.has("shot"):
+		shots_pending += 1
+		_on(at, _shot.bind(step.shot))
+
+
+## Saves the frame drawn after this tick, which shows the state the tick left.
+func _shot(name: String) -> void:
+	RenderingServer.frame_post_draw.connect(func() -> void:
+		shots_pending -= 1
+		var prefix: String = scenario.get("shot_prefix", "")
+		if prefix.is_empty():
+			return
+		var file := prefix + name + ".png"
+		var error := root.get_texture().get_image().save_png(file)
+		if error != OK:
+			push_error("gdpilot: could not save %s: %s" % [file, error_string(error)])
+		else:
+			shots.append(file), CONNECT_ONE_SHOT)
 
 
 func _on(at: int, what: Callable) -> void:
@@ -242,7 +263,7 @@ func _physics_process(_delta: float) -> bool:
 	var every := int(scenario.get("watch_every", 10))
 	if scenario.has("watch") and tick % every == 0:
 		_sample()
-	if tick >= total or (scenario.auto_end and expects.is_empty() and waiting.is_empty() and events.is_empty()):
+	if tick >= total or (scenario.auto_end and expects.is_empty() and waiting.is_empty() and events.is_empty() and shots_pending == 0):
 		if scenario.has("inspect"):
 			inspection = _inspect(scenario.inspect)
 		_finish("completed")
@@ -701,6 +722,7 @@ func _finish(how: String) -> void:
 		"dump": dump,
 		"inspect": inspection,
 		"edit": edited,
+		"shots": shots,
 	}
 	errors.lock.unlock()
 	var file := FileAccess.open(OS.get_environment("GDPILOT_RESULT"), FileAccess.WRITE)

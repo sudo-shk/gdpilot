@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -37,9 +38,14 @@ type Engine struct {
 	tps     int
 
 	hasMainScene bool
-	ownsProject  bool // the project is a throwaway made by newToolEngine
+	mainLoop     string // a custom main loop type, which the runner takes the place of
+	ownsProject  bool   // the project is a throwaway made by newToolEngine
 	runner       string
 	tmp          string
+
+	screen     *display // started by the first run that takes screenshots
+	screenErr  error
+	screenOnce sync.Once
 }
 
 type ExpectResult struct {
@@ -79,6 +85,7 @@ type Result struct {
 	Dropped  int            `json:"errors_dropped,omitempty"`
 	Trace    []Sample       `json:"trace,omitempty"`
 	Warnings []string       `json:"warnings,omitempty"`
+	Shots    []string       `json:"shots,omitempty"`
 	LogTail  string         `json:"log_tail,omitempty"`
 
 	hashes []string
@@ -106,7 +113,10 @@ type wireResult struct {
 	Dump       map[string]json.RawMessage `json:"dump"`
 	Inspect    json.RawMessage            `json:"inspect"`
 	Edit       json.RawMessage            `json:"edit"`
+	Shots      []string                   `json:"shots"`
 }
+
+var mainLoopPattern = regexp.MustCompile(`(?m)^run/main_loop_type="([^"]*)"`)
 
 var tpsPattern = regexp.MustCompile(`(?m)^common/physics_ticks_per_second=(\d+)`)
 
@@ -130,6 +140,9 @@ func newEngine(godot, project string, timeout time.Duration) (*Engine, error) {
 		}
 	}
 	e.hasMainScene = bytes.Contains(config, []byte("\nrun/main_scene="))
+	if m := mainLoopPattern.FindSubmatch(config); m != nil && string(m[1]) != "SceneTree" {
+		e.mainLoop = string(m[1])
+	}
 	if e.tmp, err = os.MkdirTemp("", "gdpilot-"); err != nil {
 		return nil, err
 	}
@@ -144,6 +157,9 @@ func newEngine(godot, project string, timeout time.Duration) (*Engine, error) {
 }
 
 func (e *Engine) Close() {
+	if e.screen != nil {
+		e.screen.Close()
+	}
 	os.RemoveAll(e.tmp)
 	if e.ownsProject {
 		os.RemoveAll(e.Project)
@@ -262,6 +278,8 @@ type RunOptions struct {
 	// AutoEnd ends the run when every step is settled; Run sets it.
 	AutoEnd bool     `json:"auto_end"`
 	Check   []string `json:"check,omitempty"` // load these files instead of playing
+	// Shots is where screenshots go: the path up to the shot's name. Empty skips them.
+	Shots string `json:"shot_prefix,omitempty"`
 }
 
 // Run plays one scenario in its own process with its own user:// directory.
@@ -287,9 +305,19 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	env := append(isolatedEnv(dir),
 		"GDPILOT_SCENARIO="+scenarioPath, "GDPILOT_RESULT="+resultPath, "GODOT_MCP_RUNTIME=0")
 
+	mode := []string{"--headless"}
+	if s.shots {
+		// Every run of such a scenario renders, so repeats stay comparable.
+		e.screenOnce.Do(func() { e.screen, e.screenErr = startDisplay(e.tmp) })
+		if e.screenErr != nil {
+			return nil, e.screenErr
+		}
+		mode = e.screen.args()
+		env = append(env, e.screen.env...)
+	}
 	start := time.Now()
-	out, runErr := e.exec(ctx, env, "--headless", "--no-header",
-		"--fixed-fps", strconv.Itoa(e.tps), "--path", e.Project, "--script", e.runner)
+	out, runErr := e.exec(ctx, env, append(mode, "--no-header",
+		"--fixed-fps", strconv.Itoa(e.tps), "--path", e.Project, "--script", e.runner)...)
 	wall := time.Since(start)
 
 	res := &Result{Scenario: name, Seed: s.Seed, WallMS: wall.Milliseconds(),
@@ -314,7 +342,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	}
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
-	res.view, res.edit = wire.Inspect, wire.Edit
+	res.view, res.edit, res.Shots = wire.Inspect, wire.Edit, wire.Shots
 	for _, path := range s.Watch {
 		if !slices.ContainsFunc(wire.Trace, func(x Sample) bool { v, ok := x.Values[path]; return ok && string(v) != "null" }) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("watched %q was never found: either the game never reached that scene, or the path is wrong (the scene's root is \".\", so .:score)", path))
@@ -368,6 +396,9 @@ func (s Step) describe() string {
 	}
 	if s.Quit {
 		text = "the game quits"
+	}
+	if s.Shot != "" {
+		text = "screenshot " + s.Shot
 	}
 	after := ""
 	if i := strings.LastIndex(s.path, ".then"); i >= 0 {

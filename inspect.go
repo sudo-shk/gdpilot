@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -76,6 +78,7 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 	node := c.fs.String("node", "", "describe this one node in full")
 	find := c.fs.String("find", "", "list only nodes whose name, script, group or class matches")
 	limit := c.fs.Int("max", 150, "most nodes to list")
+	shot := c.fs.String("shot", "", "also save a screenshot of that moment to this PNG file")
 	paths, err := c.parse(args)
 	if err != nil {
 		return false, err
@@ -111,9 +114,28 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 		}
 		s.Scene = res[0]
 	}
-	r, err := e.Run(ctx, "inspect", s, RunOptions{Inspect: &InspectRequest{*node, *find, *limit}})
+	opts := RunOptions{Inspect: &InspectRequest{*node, *find, *limit}}
+	if *shot != "" {
+		if !strings.EqualFold(filepath.Ext(*shot), ".png") {
+			return false, errors.New("--shot needs a .png file name")
+		}
+		// The frame drawn after the tick before shows the moment inspected.
+		s.Steps = append(s.Steps, Step{At: max(s.Ticks-1, 0), Shot: "inspect", Index: len(s.all), path: "--shot"})
+		s.all = append(s.all, &s.Steps[len(s.Steps)-1])
+		s.Ticks, s.shots, s.autoEnd = max(s.Ticks, 1), true, false
+		opts.Shots = filepath.Join(e.tmp, "") + string(filepath.Separator)
+	}
+	r, err := e.Run(ctx, "inspect", s, opts)
 	if err != nil {
 		return false, err
+	}
+	if *shot != "" {
+		if len(r.Shots) == 0 {
+			return false, fmt.Errorf("no screenshot was taken: the run ended with %s", r.Status)
+		}
+		if err := moveFile(r.Shots[0], *shot); err != nil {
+			return false, err
+		}
 	}
 	// A step that failed on the way does not make the view wrong.
 	rep := &InspectReport{OK: r.Status == "completed" && len(r.Errors) == 0 && r.Dropped == 0, Status: r.Status, Tick: r.Ticks, Errors: r.Errors}
@@ -243,4 +265,16 @@ func numbers(values []float64) string {
 		parts[i] = strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", v), "0"), ".")
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// moveFile moves a file, also from one file system to another.
+func moveFile(from, to string) error {
+	if os.Rename(from, to) == nil {
+		return nil
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, data, 0o644)
 }

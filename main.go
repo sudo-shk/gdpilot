@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -79,6 +80,7 @@ type common struct {
 	name          string
 	fs            *flag.FlagSet
 	stdout        io.Writer
+	stderr        io.Writer
 	project       *string
 	godot         *string
 	asJSON        *bool
@@ -94,7 +96,7 @@ func newCommon(name string, stdout, stderr io.Writer) *common {
 	}
 	fs := flag.NewFlagSet("gdpilot "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	return &common{
+	return &common{stderr: stderr,
 		name: name, fs: fs, stdout: stdout,
 		project:       fs.String("project", ".", "Godot project directory"),
 		godot:         fs.String("godot", defaultGodot, "Godot binary (or $GODOT)"),
@@ -128,6 +130,10 @@ func (c *common) engine(ctx context.Context) (*Engine, []string, error) {
 		return nil, nil, err
 	}
 	e.Timeout = *c.timeout
+	if e.mainLoop != "" && c.name != "scene" && c.name != "input" && c.name != "api" {
+		fmt.Fprintf(c.stderr, "gdpilot: warning: this project replaces the main loop with %s, and gdpilot "+
+			"replaces it too, so code in %s does not run\n", e.mainLoop, e.mainLoop)
+	}
 	return e, importErrors, nil
 }
 
@@ -142,6 +148,7 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 	repeat := c.fs.Int("repeat", 1, "run each seed this many times and compare state")
 	failFast := c.fs.Bool("fail-fast", false, "end each run at its first failed step")
 	jobs := c.fs.Int("jobs", max(1, runtime.NumCPU()/2), "parallel Godot processes")
+	shots := c.fs.String("shots", "shots", "folder for the screenshots that shot steps take")
 	paths, err := c.parse(args)
 	if err != nil {
 		return false, err
@@ -166,13 +173,16 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 			return false, err
 		}
 		if seedList == nil {
-			work = append(work, Job{path, s})
+			work = append(work, Job{Name: path, Scenario: s})
 		}
 		for _, seed := range seedList {
 			copied := *s
 			copied.Seed = seed
-			work = append(work, Job{path, &copied})
+			work = append(work, Job{Name: path, Scenario: &copied})
 		}
+	}
+	if err := nameShots(work, *shots, seedList != nil); err != nil {
+		return false, err
 	}
 	e, _, err := c.engine(ctx)
 	if err != nil {
@@ -188,6 +198,33 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 	}
 	printReport(c.stdout, rep, c.name == "swarm")
 	return rep.OK, nil
+}
+
+// nameShots gives each run that takes screenshots its own file names, such as
+// shots/jump-seed3-landed.png, and makes the folder.
+func nameShots(work []Job, dir string, bySeed bool) error {
+	made := false
+	for i := range work {
+		if !work[i].Scenario.shots {
+			continue
+		}
+		if !made {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+			made = true
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSuffix(filepath.Base(work[i].Name), filepath.Ext(work[i].Name))
+		if bySeed {
+			name += fmt.Sprintf("-seed%d", work[i].Scenario.Seed)
+		}
+		work[i].Shots = filepath.Join(abs, name) + "-"
+	}
+	return nil
 }
 
 // printTrace shows how the watched values changed before the first failure.
@@ -270,11 +307,13 @@ func parseSeeds(text string) ([]int64, error) {
 func printReport(w io.Writer, rep *Report, summarize bool) {
 	passed := map[string]int{}
 	var order []string
+	shotsOf := map[string][]string{}
 	for _, r := range rep.Results {
 		if r.OK && summarize {
 			if passed[r.Scenario]++; passed[r.Scenario] == 1 {
 				order = append(order, r.Scenario)
 			}
+			shotsOf[r.Scenario] = append(shotsOf[r.Scenario], r.Shots...)
 			continue
 		}
 		word := "PASS"
@@ -282,6 +321,9 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			word = "FAIL"
 		}
 		fmt.Fprintf(w, "%s  %s  seed %d  %d ticks in %dms  %s\n", word, r.Scenario, r.Seed, r.Ticks, r.WallMS, r.Status)
+		for _, file := range r.Shots {
+			fmt.Fprintf(w, "      shot %s\n", file)
+		}
 		if r.OK {
 			for _, text := range r.Warnings {
 				fmt.Fprintf(w, "      warning: %s\n", text)
@@ -315,6 +357,9 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 	}
 	for _, name := range order {
 		fmt.Fprintf(w, "PASS  %s  %d runs\n", name, passed[name])
+		for _, file := range shotsOf[name] {
+			fmt.Fprintf(w, "      shot %s\n", file)
+		}
 	}
 	for _, d := range rep.Drift {
 		fmt.Fprintf(w, "DRIFT %s  seed %d  first seen at tick %d  %s\n", d.Scenario, d.Seed, d.Tick, d.Note)

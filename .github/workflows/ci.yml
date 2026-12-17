@@ -31,6 +31,10 @@ jobs:
           mv "$dir/$NAME" "$dir/godot"
           echo "$dir" >> "$GITHUB_PATH"
       - run: godot --headless --version
+      # For the screenshot tests: a virtual display and software OpenGL.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgl1-mesa-dri libegl1
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -count=1 -v ./...
+        env:
+          GDPILOT_NEED_SCREEN: "1"

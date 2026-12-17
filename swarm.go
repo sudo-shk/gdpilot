@@ -15,6 +15,7 @@ import (
 type Job struct {
 	Name     string
 	Scenario *Scenario
+	Shots    string // see RunOptions.Shots
 }
 
 // Drift reports that identical runs produced different state.
@@ -59,7 +60,8 @@ func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int, fai
 		wg.Go(func() {
 			for i := range next {
 				job := jobs[i/repeat]
-				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1, Delay: i % repeat * repeatDelay, FailFast: failFast})
+				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1, Delay: i % repeat * repeatDelay, FailFast: failFast,
+					Shots: map[bool]string{true: job.Shots}[i%repeat == 0]})
 				if err != nil {
 					cancel(err)
 					continue
