@@ -35,6 +35,7 @@ type Step struct {
 	Click   json.RawMessage `json:"click,omitempty"`
 	For     int             `json:"for,omitempty"`
 	Expect  string          `json:"expect,omitempty"`
+	When    string          `json:"when,omitempty"`
 	Op      string          `json:"op,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Within  int             `json:"within,omitempty"`
@@ -70,6 +71,9 @@ func parseScenario(data []byte) (*Scenario, error) {
 	for i := range s.Steps {
 		step := &s.Steps[i]
 		step.Index = i
+		if step.When != "" && step.Within == 0 && s.Ticks > 0 {
+			step.Within = s.Ticks - step.At - step.holds()
+		}
 		last, err := step.validate()
 		if err != nil {
 			return nil, fmt.Errorf("steps[%d]: %w", i, err)
@@ -93,6 +97,47 @@ func parseScenario(data []byte) (*Scenario, error) {
 	return &s, nil
 }
 
+// holds is how many ticks an input stays down.
+func (s *Step) holds() int {
+	if s.Tap == "" && s.Key == "" && len(s.Click) == 0 {
+		return 0
+	}
+	if s.For == 0 {
+		return 2
+	}
+	return s.For
+}
+
+// input names the step's input, for messages.
+func (s *Step) input() string {
+	for _, kind := range [][2]string{{"press", s.Press}, {"release", s.Release}, {"tap", s.Tap}, {"key", s.Key}, {"click", string(s.Click)}} {
+		if kind[1] != "" {
+			return kind[0] + " " + kind[1]
+		}
+	}
+	return ""
+}
+
+// validateTest checks the op and value of an expect or a when.
+func (s *Step) validateTest(target string) error {
+	switch s.Op {
+	case "exists", "missing":
+		if len(s.Value) > 0 {
+			return fmt.Errorf("op %q takes no value", s.Op)
+		}
+	case "==", "!=", "<", "<=", ">", ">=":
+		if len(s.Value) == 0 {
+			return fmt.Errorf("op %q needs a value", s.Op)
+		}
+		if !strings.Contains(target, ":") {
+			return fmt.Errorf("%q needs a property, like Player:position:y", target)
+		}
+	default:
+		return fmt.Errorf("unknown op %q; use == != < <= > >= exists missing", s.Op)
+	}
+	return nil
+}
+
 // validate checks one step, fills defaults and returns the last tick it needs.
 func (s *Step) validate() (int, error) {
 	kinds := 0
@@ -111,31 +156,29 @@ func (s *Step) validate() (int, error) {
 		if s.For != 0 {
 			return 0, errors.New("for applies to inputs; use within on an expect")
 		}
-		switch s.Op {
-		case "exists", "missing":
-			if len(s.Value) > 0 {
-				return 0, fmt.Errorf("op %q takes no value", s.Op)
-			}
-		case "==", "!=", "<", "<=", ">", ">=":
-			if len(s.Value) == 0 {
-				return 0, fmt.Errorf("op %q needs a value", s.Op)
-			}
-			if !strings.Contains(s.Expect, ":") {
-				return 0, fmt.Errorf("expect %q needs a property, like Player:position:y", s.Expect)
-			}
-		default:
-			return 0, fmt.Errorf("unknown op %q; use == != < <= > >= exists missing", s.Op)
+		if s.When != "" {
+			return 0, errors.New("when applies to inputs; use within on an expect")
+		}
+		if err := s.validateTest(s.Expect); err != nil {
+			return 0, err
 		}
 		return s.At + s.Within, nil
 	}
-	if s.Op != "" || len(s.Value) > 0 || s.Within != 0 {
-		return 0, errors.New("op, value and within only apply to expect")
+	if s.When != "" {
+		if err := s.validateTest(s.When); err != nil {
+			return 0, err
+		}
+		if s.Within <= 0 {
+			return 0, errors.New("when needs within, or a later ticks for the whole scenario, to know how long to wait")
+		}
+	} else if s.Op != "" || len(s.Value) > 0 || s.Within != 0 {
+		return 0, errors.New("op, value and within only apply to expect and when")
 	}
 	if s.Press != "" || s.Release != "" {
 		if s.For != 0 {
 			return 0, errors.New("for applies to tap, key and click")
 		}
-		return s.At, nil
+		return s.At + s.Within, nil
 	}
 	if len(s.Click) > 0 {
 		var point [2]float64
@@ -146,10 +189,8 @@ func (s *Step) validate() (int, error) {
 			return 0, errors.New("click takes [x, y], a Control node path or text:LABEL")
 		}
 	}
-	if s.For == 0 {
-		s.For = 2
-	}
-	return s.At + s.For, nil
+	s.For = s.holds()
+	return s.At + s.Within + s.For, nil
 }
 
 // expandPaths turns files and directories into a sorted list of scenario files.

@@ -1,0 +1,136 @@
+---
+name: gdpilot
+description: Build and test Godot 4 games from the command line, without opening the editor. Use when creating or changing a Godot project (project.godot, .gd, .tscn files), looking up the Godot API, editing scenes, finding script errors, seeing what a running game contains, or proving that gameplay works.
+license: MIT
+compatibility: Needs gdpilot and Godot 4.5 or newer on PATH.
+---
+
+# gdpilot
+
+Run commands from the folder with `project.godot`, or pass `--project DIR`. Add `--json` for
+machine-readable output. Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
+
+## The loop
+
+1. `gdpilot api NAME`: look up any class or method you are not sure of. It is the documentation of
+   the installed Godot version, so trust it over memory.
+2. Write `.gd` scripts and `project.godot` directly, as text.
+3. `gdpilot scene FILE --edit ...`: change scenes. Do not write `.tscn` files by hand.
+4. `gdpilot check`: run it after every change. Fix everything before going on.
+5. `gdpilot inspect`: see what is really in the running game, and what can be clicked.
+6. `gdpilot play FILE.json`: prove that the behaviour works. A clean `check` only shows that the
+   game starts.
+
+## Start a project
+
+`project.godot` is the only file a new project needs:
+
+```ini
+config_version=5
+
+[application]
+
+config/name="My Game"
+run/main_scene="res://main.tscn"
+
+[autoload]
+
+Game="*res://game.gd"
+```
+
+Leave out `[autoload]` if you have none. Bind controls with `gdpilot input`, not by hand:
+
+```bash
+gdpilot input jump Space W pad:a       # sets all bindings of one action
+gdpilot input                          # lists every action
+```
+
+## Look things up
+
+```bash
+gdpilot api Area2D                     # class overview
+gdpilot api Sprite2D.position          # one member, inherited ones included
+gdpilot api --search camera shake      # when you do not know the name
+```
+
+## Edit scenes
+
+```bash
+gdpilot scene level.tscn                               # show it
+gdpilot scene level.tscn --new Node2D --edit edits.json  # create it
+gdpilot scene level.tscn --edit edits.json             # change it
+```
+
+Edits are a JSON list, applied in order. One mistake and nothing is saved.
+
+```json
+[
+  {"add": "Coin", "type": "Area2D", "values": {"position": [40, 80]}, "groups": ["coins"]},
+  {"add": "Shape", "type": "CollisionShape2D", "parent": "Coin",
+   "values": {"shape": {"new": "CircleShape2D", "radius": 8}}},
+  {"add": "Player", "scene": "res://player.tscn"},
+  {"set": "Coin", "values": {"script": "res://coin.gd", "modulate": "#ffcc00"}},
+  {"set": "Coin/Shape", "values": {"shape:radius": 10}},
+  {"connect": "Coin:body_entered", "to": "Coin", "method": "_on_body_entered"},
+  {"rename": "Coin", "to": "Coin1"},
+  {"move": "Coin1", "index": 0},
+  {"remove": "Coin1"}
+]
+```
+
+- `.` is the root node. `type` also accepts your own `class_name`.
+- Write the script, with its exported variables and signal handlers, before the edit that uses it.
+- Vectors are lists, colors are `"#rrggbb"` or names, and resources are `res://` paths or
+  `{"new": "Type", ...}`. Enums take the constant from `gdpilot api`, like `"MOUSE_FILTER_IGNORE"`.
+  Anything else: `{"var": "Transform2D(...)"}`.
+- For menus, give the root Control `"anchors_preset": "PRESET_FULL_RECT"` and a container inside it
+  `"PRESET_CENTER"`. Children of containers are placed by the container, so use `size_flags_*` there.
+
+## See the running game
+
+```bash
+gdpilot inspect                        # actions, clickable controls, node tree, what is off screen
+gdpilot inspect --find enemy           # filter by name, script, group or class
+gdpilot inspect --node Player          # variables, methods, signals, connections
+gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to tick 200
+```
+
+## Prove that it works
+
+```json
+{
+  "seed": 1,
+  "watch": ["Player:position"],
+  "steps": [
+    {"at": 5, "click": "text:Start"},
+    {"at": 30, "press": "move_right"},
+    {"at": 30, "when": "Player:position:x", "op": ">", "value": 370, "within": 90, "tap": "jump"},
+    {"at": 61, "expect": "Player:position:y", "op": "<", "value": 200, "within": 100},
+    {"at": 120, "release": "move_right"},
+    {"at": 120, "expect": "/root/Game:score", "op": ">=", "value": 1, "within": 60},
+    {"at": 180, "expect": "Coin1", "op": "missing"}
+  ]
+}
+```
+
+- Times are physics ticks, normally 60 per second.
+- Inputs: `press` and `release` hold an action until you let go. `tap` (an action), `key` (a key such as
+  `"Space"`, `"Enter"` or `"Left"`) and `click` (`"text:LABEL"`, a node path or `[x, y]`) last `for`
+  ticks, 2 by default.
+- `op` is `==`, `!=`, `<`, `<=`, `>`, `>=`, or `exists` and `missing`, which take no `value`.
+- `when` makes an input wait for the game. Use it for jumps and anything else that depends on
+  position, instead of working out ticks. If it never comes true, the run fails.
+- Paths start at the current scene; `/root/Name` reaches autoloads.
+- `within` waits for something to become true. Prefer it to guessing an exact tick.
+- When a run fails, the `watch` values before the failure are printed. `--fail-fast` stops at the first
+  failed step. `inspect` the same scenario with `--at` to look around at that moment.
+- `gdpilot play FILE --repeat 3` finds state that differs between identical runs.
+- `gdpilot swarm DIR --seeds 1..20` runs every scenario with many seeds in parallel.
+
+## Traps
+
+- Seed your own generators with `rng.seed = randi()`. `rng.randomize()` makes runs impossible to repeat.
+- Count `delta` for cooldowns and timers. `Time.get_ticks_msec()` is wrong here, because tests run
+  faster than real time.
+- Give nodes made in code a `name`, or they can only be found as `@Node@12`.
+- There are no screenshots. Check layout with the positions and sizes that `inspect` reports.

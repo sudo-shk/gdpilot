@@ -24,8 +24,10 @@ const usage = `gdpilot: build and test Godot games without opening the editor
   gdpilot inspect [SCENARIO.json]        [flags]   show what is in the running game
   gdpilot scene   FILE.tscn              [flags]   show or edit a scene
   gdpilot api     NAME                   [flags]   look up the installed Godot's documentation
+  gdpilot input   [ACTION KEY...]        [flags]   list or set keyboard, mouse and gamepad bindings
   gdpilot play    SCENARIO.json          [flags]   run one scripted playtest
   gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
+  gdpilot skill                          [flags]   print or --install instructions for agents
 
 Every command takes --project DIR and --json. "gdpilot version" prints the version.
 Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
@@ -61,11 +63,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 	}
 	commands := map[string]func(context.Context, *common, []string) (bool, error){
 		"check": runCheck, "inspect": runInspect, "play": runPlay, "swarm": runPlay,
-		"scene": runScene, "api": runAPI,
+		"scene": runScene, "api": runAPI, "skill": runSkill, "input": runInput,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
-		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, play or swarm", args[0])
+		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, input, play, swarm or skill", args[0])
 	}
 	return command(ctx, newCommon(args[0], stdout, stderr), args[1:])
 }
@@ -136,6 +138,7 @@ func (c *common) writeJSON(value any) error {
 func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 	seeds := c.fs.String("seeds", "", "override the scenario seed: 7 or 1..20")
 	repeat := c.fs.Int("repeat", 1, "run each seed this many times and compare state")
+	failFast := c.fs.Bool("fail-fast", false, "end each run at its first failed step")
 	jobs := c.fs.Int("jobs", max(1, runtime.NumCPU()/2), "parallel Godot processes")
 	paths, err := c.parse(args)
 	if err != nil {
@@ -174,15 +177,33 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 		return false, err
 	}
 	defer e.Close()
-	rep, err := runAll(ctx, e, work, *repeat, *jobs)
+	rep, err := runAll(ctx, e, work, *repeat, *jobs, *failFast)
 	if err != nil {
 		return false, err
 	}
 	if *c.asJSON {
 		return rep.OK, c.writeJSON(rep)
 	}
-	printReport(c.stdout, rep)
+	printReport(c.stdout, rep, c.name == "swarm")
 	return rep.OK, nil
+}
+
+// printTrace shows the watched values leading up to the first failure.
+func printTrace(w io.Writer, trace []Sample, failed int) {
+	end := len(trace)
+	for i, sample := range trace {
+		if failed >= 0 && sample.Tick > failed {
+			end = i + 1
+			break
+		}
+	}
+	shown := trace[max(0, end-12):end]
+	if len(shown) > 0 {
+		fmt.Fprintln(w, "      watched values up to the first failure (--json has all):")
+	}
+	for _, sample := range shown {
+		fmt.Fprintf(w, "        tick %d  %s\n", sample.Tick, sample.Values)
+	}
 }
 
 // parseInterleaved accepts flags before and after positional arguments.
@@ -222,8 +243,16 @@ func parseSeeds(text string) ([]int64, error) {
 	return out, nil
 }
 
-func printReport(w io.Writer, rep *Report) {
+func printReport(w io.Writer, rep *Report, summarize bool) {
+	passed := map[string]int{}
+	var order []string
 	for _, r := range rep.Results {
+		if r.OK && summarize {
+			if passed[r.Scenario]++; passed[r.Scenario] == 1 {
+				order = append(order, r.Scenario)
+			}
+			continue
+		}
 		word := "PASS"
 		if !r.OK {
 			word = "FAIL"
@@ -232,22 +261,30 @@ func printReport(w io.Writer, rep *Report) {
 		if r.OK {
 			continue
 		}
+		failed := -1
 		for _, x := range r.Expects {
 			if x.OK {
 				continue
+			}
+			if failed < 0 || x.Tick < failed {
+				failed = x.Tick
 			}
 			detail := x.Reason
 			if len(x.Actual) > 0 {
 				detail = "got " + string(x.Actual)
 			}
-			fmt.Fprintf(w, "      step %d: %s: %s\n", x.Index, x.Check, detail)
+			fmt.Fprintf(w, "      steps[%d]: %s: %s\n", x.Index, x.Check, detail)
 		}
 		for _, x := range r.Errors {
 			fmt.Fprintf(w, "      %s at tick %d: %s (%s)\n", x.Kind, x.Tick, x.Message, x.At)
 		}
+		printTrace(w, r.Trace, failed)
 		if len(r.Expects) == 0 && len(r.Errors) == 0 && r.LogTail != "" {
 			fmt.Fprintf(w, "%s\n", r.LogTail)
 		}
+	}
+	for _, name := range order {
+		fmt.Fprintf(w, "PASS  %s  %d runs\n", name, passed[name])
 	}
 	for _, d := range rep.Drift {
 		fmt.Fprintf(w, "DRIFT %s  seed %d  first seen at tick %d  %s\n", d.Scenario, d.Seed, d.Tick, d.Note)

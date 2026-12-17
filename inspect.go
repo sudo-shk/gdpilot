@@ -55,6 +55,8 @@ type NodeBrief struct {
 	Text     string    `json:"text,omitempty"`
 	Position []float64 `json:"position,omitempty"`
 	Hidden   bool      `json:"hidden,omitempty"`
+	Rect     []float64 `json:"rect,omitempty"`
+	Off      string    `json:"off_screen,omitempty"`
 }
 
 type NodeDetail struct {
@@ -115,7 +117,8 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rep := &InspectReport{OK: r.OK, Status: r.Status, Tick: r.Ticks, Errors: r.Errors}
+	// A step that failed on the way does not make the view wrong.
+	rep := &InspectReport{OK: r.Status == "completed" && len(r.Errors) == 0 && r.Dropped == 0, Status: r.Status, Tick: r.Ticks, Errors: r.Errors}
 	if r.Status == "completed" {
 		rep.View = &View{}
 		if err := json.Unmarshal(r.view, rep.View); err != nil {
@@ -190,6 +193,12 @@ func printBrief(w io.Writer, indent string, n NodeBrief) {
 	}
 	if n.Text != "" {
 		fmt.Fprintf(w, "  %q", n.Text)
+	}
+	if len(n.Rect) > 0 {
+		fmt.Fprintf(w, "  rect %s", numbers(n.Rect))
+	}
+	if n.Off != "" {
+		fmt.Fprintf(w, "  %s OFF SCREEN", strings.ToUpper(n.Off))
 	}
 	if n.Hidden {
 		fmt.Fprint(w, "  hidden")

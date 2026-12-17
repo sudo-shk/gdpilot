@@ -48,6 +48,7 @@ var frames := 0
 var total := 0
 var events: Dictionary = {}      # tick -> Array of input Callables
 var expects: Array[Dictionary] = []
+var waiting: Array[Dictionary] = []  # inputs with a `when` that has not come true
 var expect_results: Array[Dictionary] = []
 var trace: Array[Dictionary] = []
 var hashes: Array[String] = []
@@ -77,6 +78,11 @@ func _initialize() -> void:
 		editor.errors = errors
 		editor.plain = _plain
 		edited = editor.run(scenario.edit)
+		_finish("completed")
+		quit()
+		return
+	if scenario.has("input"):
+		edited = load(get_script().resource_path.get_base_dir().path_join("input_map.gd")).new().run(scenario.input)
 		_finish("completed")
 		quit()
 		return
@@ -111,7 +117,9 @@ func _resize_window() -> void:
 func _schedule(step: Dictionary) -> void:
 	var at := int(step.at)
 	var hold := int(step.get("for", 2))
-	if step.has("expect"):
+	if step.has("when"):
+		waiting.append(step)
+	elif step.has("expect"):
 		expects.append(step)
 	elif step.has("press"):
 		_on(at, _action.bind(step.press, true))
@@ -205,6 +213,10 @@ func _physics_process(_delta: float) -> bool:
 		return true
 	errors.tick = tick
 	_check_expects()
+	_fire_waiting()
+	if scenario.fail_fast and expect_results.any(func(r: Dictionary) -> bool: return not r.ok):
+		_finish("stopped_at_failure")
+		return true
 	if scenario.hash and tick % int(scenario.hash_every) == 0:
 		_checkpoint()
 	if scenario.dump and tick == int(scenario.get("dump_at", 0)):
@@ -264,22 +276,48 @@ func _check_expects() -> void:
 			open.append(step)
 			continue
 		var found := _read(step.expect)
-		var op: String = step.op
-		var ok: bool
-		if op == "exists" or op == "missing":
-			ok = found[0] == (op == "exists")
-		else:
-			ok = found[0] and _compare(_plain(found[1]), op, step.get("value"))
+		var ok := _is_met(found, step)
 		if not ok and tick < at + int(step.get("within", 0)):
 			open.append(step)
 			continue
-		var result := {"index": int(step.index), "ok": ok, "tick": tick}
-		if found[0]:
-			result.actual = _plain(found[1])
-		elif not ok:
-			result.reason = found[1]
-		expect_results.append(result)
+		_settle(step, ok, found)
 	expects = open
+
+
+func _is_met(found: Array, step: Dictionary) -> bool:
+	if step.op == "exists" or step.op == "missing":
+		return found[0] == (step.op == "exists")
+	return found[0] and _compare(_plain(found[1]), step.op, step.get("value"))
+
+
+func _settle(step: Dictionary, ok: bool, found: Array) -> void:
+	var result := {"index": int(step.index), "ok": ok, "tick": tick}
+	if found[0]:
+		result.actual = _plain(found[1])
+	elif not ok:
+		result.reason = found[1]
+	expect_results.append(result)
+
+
+## Runs before this tick's inputs are sent, so a condition acts at once.
+func _fire_waiting() -> void:
+	var open: Array[Dictionary] = []
+	for step in waiting:
+		if tick < int(step.at):
+			open.append(step)
+			continue
+		var found := _read(step.when)
+		if _is_met(found, step):
+			_settle(step, true, found)
+			var now := step.duplicate()
+			now.erase("when")
+			now.at = tick
+			_schedule(now)
+		elif tick < int(step.at) + int(step.within):
+			open.append(step)
+		else:
+			_settle(step, false, found)
+	waiting = open
 
 
 func _is_number(value: Variant) -> bool:
@@ -506,7 +544,17 @@ func _brief(node: Node, depth: int) -> Dictionary:
 		out.text = str(node.get("text")).left(80)
 	if (node is CanvasItem or node is Node3D) and not node.visible:
 		out.hidden = true
+	if node is Control and node.is_visible_in_tree():
+		var rect := _screen_rect(node)
+		out.rect = _plain(rect)
+		var screen := root.get_visible_rect()
+		if rect.has_area() and not screen.grow(0.5).encloses(rect):
+			out.off_screen = "partly" if screen.intersects(rect) else "fully"
 	return out
+
+
+func _screen_rect(control: Control) -> Rect2:
+	return control.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, control.size)
 
 
 ## What a player could click now, each with a target that `click` accepts.
@@ -529,7 +577,7 @@ func _controls() -> Array[Dictionary]:
 		var item := {
 			"click": _path_of(control),
 			"type": control.get_class(),
-			"rect": _plain(control.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, control.size)),
+			"rect": _plain(_screen_rect(control)),
 		}
 		if not text.is_empty():
 			item.text = text
@@ -601,7 +649,7 @@ func _signature(method: Dictionary) -> String:
 
 func _finish(how: String) -> void:
 	written = true
-	for step in expects:
+	for step in expects + waiting if how != "stopped_at_failure" else []:
 		expect_results.append({"index": int(step.index), "ok": false, "tick": tick,
 				"reason": "run ended before this was settled"})
 	errors.lock.lock()

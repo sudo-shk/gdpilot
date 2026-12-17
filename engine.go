@@ -23,6 +23,9 @@ var runnerSource []byte
 //go:embed scene_edit.gd
 var sceneEditSource []byte
 
+//go:embed input_map.gd
+var inputMapSource []byte
+
 const protocolVersion = 1
 
 // Engine runs scenarios against one Godot project.
@@ -122,7 +125,7 @@ func newEngine(godot, project string, timeout time.Duration) (*Engine, error) {
 		return nil, err
 	}
 	e.runner = filepath.Join(e.tmp, "runner.gd")
-	for name, source := range map[string][]byte{"runner.gd": runnerSource, "scene_edit.gd": sceneEditSource} {
+	for name, source := range map[string][]byte{"runner.gd": runnerSource, "scene_edit.gd": sceneEditSource, "input_map.gd": inputMapSource} {
 		if err := os.WriteFile(filepath.Join(e.tmp, name), source, 0o644); err != nil {
 			e.Close()
 			return nil, err
@@ -244,7 +247,10 @@ type RunOptions struct {
 	Delay   int             `json:"delay_usec,omitempty"` // see repeatDelay
 	Inspect *InspectRequest `json:"inspect,omitempty"`
 	Edit    *SceneRequest   `json:"edit,omitempty"`
-	Check   []string        `json:"check,omitempty"` // load these files instead of playing
+	Input   *InputRequest   `json:"input,omitempty"`
+	// FailFast ends the run at the first failed step.
+	FailFast bool     `json:"fail_fast"`
+	Check    []string `json:"check,omitempty"` // load these files instead of playing
 }
 
 // Run plays one scenario in its own process with its own user:// directory.
@@ -326,7 +332,10 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 }
 
 func (s Step) describe() string {
-	text := fmt.Sprintf("%s %s", s.Expect, s.Op)
+	text := fmt.Sprintf("%s %s", s.Expect+s.When, s.Op)
+	if s.When != "" {
+		text = s.input() + " when " + text
+	}
 	if len(s.Value) > 0 {
 		text += " " + string(s.Value)
 	}

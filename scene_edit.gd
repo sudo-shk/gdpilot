@@ -372,8 +372,22 @@ func _configure(node: Node, op: Dictionary) -> String:
 		var problem := _put(node, "script", values.script)
 		if not problem.is_empty():
 			return problem
+	if values.has("anchors_preset"):
+		var problem := _allow_preset(node)
+		if not problem.is_empty():
+			return problem
+		problem = _put(node, "anchors_preset", values.anchors_preset)
+		if not problem.is_empty():
+			return problem
 	for name: String in values:
-		if name != "script":
+		if not name in ["script", "anchors_preset"]:
+			var problem := _put(node, name, values[name], false)
+			if not problem.is_empty():
+				return problem
+	# One value can limit another, like max_value and value, so only the state
+	# after all of them counts, with a second try for the ones that came early.
+	for name: String in values:
+		if name != "script" and not ":" in name and not _holds(node, name, values[name]):
 			var problem := _put(node, name, values[name])
 			if not problem.is_empty():
 				return problem
@@ -540,7 +554,34 @@ func _property(object: Object, name: String) -> Dictionary:
 	return {}
 
 
-func _put(object: Object, name: String, value: Variant) -> String:
+## Presets are ignored unless the layout mode allows them, which the editor
+## arranges on its own.
+func _allow_preset(node: Node) -> String:
+	if not node is Control:
+		return ""
+	var parent := node.get_parent()
+	if parent is Container:
+		return "anchors_preset has no effect here: the parent %s is a %s, which places its children; use size_flags_horizontal and size_flags_vertical" % [
+				parent.name, parent.get_class()]
+	node.set("layout_mode", 1 if parent is Control else 3)
+	return ""
+
+
+func _holds(object: Object, name: String, value: Variant) -> bool:
+	var property := _property(object, name)
+	if property.is_empty():
+		return true
+	var converted := _convert(value, property, object)
+	return converted.has("error") or _close(object.get(name), converted.value)
+
+
+func _close(held: Variant, wanted: Variant) -> bool:
+	if typeof(held) == typeof(wanted) and typeof(held) in [TYPE_FLOAT, TYPE_VECTOR2, TYPE_VECTOR3, TYPE_COLOR, TYPE_RECT2]:
+		return is_equal_approx(held, wanted) if held is float else held.is_equal_approx(wanted)
+	return var_to_str(describe(held)) == var_to_str(describe(wanted))
+
+
+func _put(object: Object, name: String, value: Variant, verify := true) -> String:
 	if name == "name" and object is Node:
 		return "use a rename step to change a node's name"
 	var parts := name.split(":", true, 1)
@@ -568,10 +609,9 @@ func _put(object: Object, name: String, value: Variant) -> String:
 	if converted.has("error"):
 		return "%s: %s" % [name, converted.error]
 	object.set(name, converted.value)
-	var held: Variant = object.get(name)
-	if var_to_str(describe(held)) != var_to_str(describe(converted.value)) and not (
-			typeof(held) == TYPE_FLOAT and is_equal_approx(held, converted.value)):
-		warnings.append("%s was set to %s but holds %s" % [name, describe(converted.value), describe(held)])
+	if verify and not _close(object.get(name), converted.value):
+		return "%s does not accept %s here; it stays at %s, because of another property or the node's own code" % [
+				name, JSON.stringify(value), JSON.stringify(describe(object.get(name)))]
 	return ""
 
 
@@ -611,8 +651,8 @@ func _convert(value: Variant, property: Dictionary, object: Object) -> Dictionar
 		TYPE_BOOL:
 			return {"value": value} if value is bool else _fail(value, "true or false")
 		TYPE_INT:
-			if value is String and property.hint == PROPERTY_HINT_ENUM:
-				return _enum(value, property.hint_string)
+			if value is String:
+				return _enum(value, property, object)
 			return {"value": int(value)} if value is float and value == floorf(value) else _fail(value, "a whole number")
 		TYPE_FLOAT:
 			return {"value": value} if value is float else _fail(value, "a number")
@@ -653,18 +693,55 @@ func _is_numbers(value: Variant, count: int) -> bool:
 	return value is Array and value.size() == count and value.all(func(n: Variant) -> bool: return n is float)
 
 
-func _enum(value: String, hint: String) -> Dictionary:
+## Accepts a constant as `gdpilot api` shows it, or the editor's label for it.
+func _enum(value: String, property: Dictionary, object: Object) -> Dictionary:
+	var type := object.get_class()
+	var wanted := _enum_of(property, object)
+	if ClassDB.class_has_integer_constant(type, value) and "." in wanted and (
+			ClassDB.class_get_integer_constant_enum(type, value) == StringName(wanted.get_slice(".", 1))):
+		return {"value": ClassDB.class_get_integer_constant(type, value)}
+	if property.hint != PROPERTY_HINT_ENUM:
+		return _fail(value, "a whole number or a constant of %s" % type)
 	var next := 0
 	var names: Array[String] = []
-	for entry in hint.split(","):
+	var best := ""
+	var found := 0
+	var given := _bare(value)
+	# A global constant such as HORIZONTAL_ALIGNMENT_CENTER is unknown to ClassDB,
+	# so it is matched by its enum's name in front and the label at the end.
+	var constant := value == value.to_upper() and "_" in value and not "." in wanted and given.begins_with(_bare(wanted))
+	for entry: String in String(property.hint_string).split(","):
 		var pair := entry.split(":")
 		if pair.size() > 1:
 			next = int(pair[1])
-		if pair[0].to_lower() == value.to_lower():
+		var label := _bare(pair[0])
+		if pair[0].to_lower() == value.to_lower() or label == given:
 			return {"value": next}
+		if constant and given.ends_with(label) and label.length() > best.length():
+			best = label
+			found = next
 		names.append(pair[0])
 		next += 1
+	if not best.is_empty():
+		return {"value": found}
 	return {"error": "'%s' is not one of %s" % [value, ", ".join(names)]}
+
+
+## The enum a property holds, like "Control.MouseFilter", or "" if not known.
+func _enum_of(property: Dictionary, object: Object) -> String:
+	if not String(property.get("class_name", "")).is_empty():
+		return property["class_name"]
+	if not property.has("name"):
+		return ""
+	var getter := ClassDB.class_get_property_getter(object.get_class(), property.name)
+	for method in ClassDB.class_get_method_list(object.get_class()):
+		if method.name == getter:
+			return method["return"]["class_name"]
+	return ""
+
+
+func _bare(label: String) -> String:
+	return label.get_slice("(", 0).to_lower().replace(" ", "").replace("_", "").replace("-", "")
 
 
 func _each(values: Array, item: Dictionary, object: Object) -> Dictionary:

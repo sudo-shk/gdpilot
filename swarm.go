@@ -48,7 +48,7 @@ type Report struct {
 // which would hide state that depends on real time.
 const repeatDelay = 7013
 
-func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int) (*Report, error) {
+func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int, failFast bool) (*Report, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	results := make([]*Result, len(jobs)*repeat)
@@ -59,7 +59,7 @@ func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int) (*R
 		wg.Go(func() {
 			for i := range next {
 				job := jobs[i/repeat]
-				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1, Delay: i % repeat * repeatDelay})
+				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1, Delay: i % repeat * repeatDelay, FailFast: failFast})
 				if err != nil {
 					cancel(err)
 					continue

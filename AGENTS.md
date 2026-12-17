@@ -1,0 +1,27 @@
+# Working on gdpilot
+
+This file is for changing gdpilot itself. To use gdpilot on a game, read `skills/gdpilot/SKILL.md`.
+
+## Commands
+
+```bash
+mise exec -- go build -o gdpilot .
+mise exec -- go vet . && mise exec -- gofmt -l .
+mise exec -- go test -count=1 .      # needs godot on PATH, about a minute
+```
+
+## Layout
+
+- `main.go`: flags and commands. Each command has its own file: `check.go`, `inspect.go`, `scene.go`, `api.go`, `input.go`, `skill.go`, and `swarm.go` for `play` and `swarm`.
+- `engine.go`: starts Godot, isolates `user://`, imports, and reads results.
+- `runner.gd`: runs inside the game as its main loop. Go passes it JSON and reads JSON back; change `protocolVersion` and `PROTOCOL` together.
+- `scene_edit.gd`: scene reading and editing. `input_map.gd`: key bindings. `docs.gd`: exports Godot's documentation.
+- `testdata/platformer`: the game the tests play. `testdata/bad`: scenarios that must fail.
+
+## Rules
+
+- Never add files to the user's project, except what Godot's import writes and what the user asked for.
+- Report failure when unsure. A wrong "passed" is the worst bug this tool can have.
+- Error messages should say what to do next; agents act on them.
+- Only the Go standard library. GDScript must work on Godot 4.5 and newer.
+- When behaviour changes, update `README.md` and `SKILL.md`. Tests parse their JSON examples.

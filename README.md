@@ -17,6 +17,16 @@ go install github.com/sudo-shk/gdpilot@latest
 
 `godot` must be on your `PATH`, or set `$GODOT` or `--godot` to the binary.
 
+## Set up your agent
+
+```bash
+gdpilot skill --install                         # writes .agents/skills/gdpilot/SKILL.md
+```
+
+This teaches a coding agent when and how to use gdpilot, in the open
+[Agent Skills](https://agentskills.io) format. If your agent reads another folder, add `--dir FOLDER`.
+Run it again after upgrading; `--force` replaces an older copy.
+
 ## Use
 
 ```bash
@@ -24,8 +34,10 @@ gdpilot check                                   # what is broken?
 gdpilot inspect                                 # what is on screen, and what can I click?
 gdpilot api CharacterBody2D.move_and_slide      # how does this Godot version do it?
 gdpilot scene main.tscn                         # show a scene, or change it with --edit
+gdpilot input jump Space W pad:a                # bind keys, mouse or gamepad; alone, it lists them
 gdpilot play  jump.json --project path/to/game
 gdpilot play  jump.json --repeat 3              # same seed, compare state
+gdpilot play  jump.json --fail-fast             # stop at the first failed step
 gdpilot swarm scenarios/ --seeds 1..20 --json   # everything, in parallel
 ```
 
@@ -96,11 +108,11 @@ gdpilot scene new.tscn --new Node2D --edit '[{"add": "Player", "scene": "res://p
 | `remove` | |
 | `connect`, `disconnect` | `Node:signal`, with `to` and `method` |
 
-Vectors are lists, colors are `"#rrggbb"` or names, enums can be names, resources are `res://` paths
+Vectors are lists, colors are `"#rrggbb"` or names, enums are constants or editor labels, resources are `res://` paths
 or `{"new": "Type", ...}`, and `"shape:radius"` reaches inside a property. Anything else can be
 written as Godot text: `{"var": "Transform2D(...)"}`.
 
-- Edits are all or nothing: one mistake and the file is left alone.
+- Edits are all or nothing: one mistake, or one value that does not hold, and the file is left alone.
 - Renames and moves update node paths, signals and exported nodes. Animation tracks are not
   rewritten; you get a warning for each one that breaks.
 - It refuses to save if loading the scene would change something you did not ask for.
@@ -131,6 +143,7 @@ Times are physics ticks from 0. `scene` defaults to the main scene and `ticks` t
 | `tap` | Press an action for `for` ticks (default 2) |
 | `key` | Press a key by name, such as `K` or `Space` |
 | `click` | `[x, y]`, a Control path, or `text:LABEL` for a visible control |
+| `when` | Added to any input above, with `op`, `value` and `within`: waits for the condition, and fails if it never comes true |
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |
 
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
