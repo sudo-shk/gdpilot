@@ -8,6 +8,8 @@ const PAD := {"a": JOY_BUTTON_A, "b": JOY_BUTTON_B, "x": JOY_BUTTON_X, "y": JOY_
 		"lb": JOY_BUTTON_LEFT_SHOULDER, "rb": JOY_BUTTON_RIGHT_SHOULDER,
 		"up": JOY_BUTTON_DPAD_UP, "down": JOY_BUTTON_DPAD_DOWN,
 		"left": JOY_BUTTON_DPAD_LEFT, "right": JOY_BUTTON_DPAD_RIGHT}
+const RIGHT_STICK := {"left": [JOY_AXIS_RIGHT_X, -1.0], "right": [JOY_AXIS_RIGHT_X, 1.0],
+		"up": [JOY_AXIS_RIGHT_Y, -1.0], "down": [JOY_AXIS_RIGHT_Y, 1.0]}
 const STICK := {"left": [JOY_AXIS_LEFT_X, -1.0], "right": [JOY_AXIS_LEFT_X, 1.0],
 		"up": [JOY_AXIS_LEFT_Y, -1.0], "down": [JOY_AXIS_LEFT_Y, 1.0]}
 
@@ -21,15 +23,20 @@ func run(request: Dictionary) -> Dictionary:
 		return {"actions": actions}
 	var events := []
 	for key: String in request.keys:
-		var event := _event(key)
+		var event := make(key)
 		if event == null:
-			return {"error": "unknown key '%s'; use names like Space, W, Left, Shift, Escape, mouse:%s, pad:%s or stick:%s" % [
-					key, "|".join(MOUSE.keys()), "|".join(PAD.keys()), "|".join(STICK.keys())]}
+			return {"error": unknown(key)}
 		events.append(event)
 	return {"stored": var_to_str({"deadzone": 0.2, "events": events}), "keys": events.map(_name_of)}
 
 
-func _event(key: String) -> InputEvent:
+static func unknown(key: String) -> String:
+	return "unknown key '%s'; use names like Space, W, Left, Shift, Escape, mouse:%s, pad:%s, stick:%s or rstick: for the right stick" % [
+			key, "|".join(MOUSE.keys()), "|".join(PAD.keys()), "|".join(STICK.keys())]
+
+
+## The event a binding stores. Device -1 means any keyboard, mouse or gamepad.
+static func make(key: String) -> InputEvent:
 	var kind := key.get_slice(":", 0).to_lower()
 	var name := key.get_slice(":", 1).to_lower()
 	if kind == "mouse" and MOUSE.has(name):
@@ -42,11 +49,12 @@ func _event(key: String) -> InputEvent:
 		button.device = -1
 		button.button_index = PAD[name]
 		return button
-	if kind == "stick" and STICK.has(name):
+	if kind in ["stick", "rstick"] and STICK.has(name):
+		var axis: Array = (STICK if kind == "stick" else RIGHT_STICK)[name]
 		var motion := InputEventJoypadMotion.new()
 		motion.device = -1
-		motion.axis = STICK[name][0]
-		motion.axis_value = STICK[name][1]
+		motion.axis = axis[0]
+		motion.axis_value = axis[1]
 		return motion
 	var code := OS.find_keycode_from_string(key)
 	if code == KEY_NONE:
@@ -69,4 +77,6 @@ func _name_of(event: InputEvent) -> String:
 		for name: String in STICK:
 			if STICK[name][0] == event.axis and STICK[name][1] == signf(event.axis_value):
 				return "stick:" + name
+			if RIGHT_STICK[name][0] == event.axis and RIGHT_STICK[name][1] == signf(event.axis_value):
+				return "rstick:" + name
 	return event.as_text()

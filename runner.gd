@@ -156,15 +156,25 @@ func _action(action: String, pressed: bool) -> void:
 	_send(event)
 
 
+## Takes the names `gdpilot input` takes, so any binding can be tested.
 func _key(key: String, pressed: bool) -> void:
-	var code := OS.find_keycode_from_string(key)
-	if code == KEY_NONE:
-		push_error("gdpilot: unknown key '%s'" % key)
+	var names: GDScript = load(get_script().resource_path.get_base_dir().path_join("input_map.gd"))
+	var event: InputEvent = names.make(key)
+	if event == null:
+		push_error("gdpilot: " + names.unknown(key))
 		return
-	var event := InputEventKey.new()
-	event.keycode = code
-	event.physical_keycode = code
-	event.pressed = pressed
+	# Bindings match any device; a real event comes from one. Keyboard and mouse
+	# have their own ids since Godot 4.7, which new events start with.
+	event.device = ClassDB.instantiate(event.get_class()).device
+	if event is InputEventJoypadMotion:
+		event.axis_value = event.axis_value if pressed else 0.0
+	else:
+		event.pressed = pressed
+	if event is InputEventKey:
+		event.keycode = event.physical_keycode
+	elif event is InputEventMouseButton:
+		event.position = root.get_mouse_position()
+		event.global_position = event.position
 	_send(event)
 
 

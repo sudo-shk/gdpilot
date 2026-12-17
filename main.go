@@ -8,10 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -188,22 +190,40 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 	return rep.OK, nil
 }
 
-// printTrace shows the watched values leading up to the first failure.
+// printTrace shows how the watched values changed before the first failure.
 func printTrace(w io.Writer, trace []Sample, failed int) {
-	end := len(trace)
-	for i, sample := range trace {
+	var lines []string
+	last := map[string]string{}
+	for _, sample := range trace {
 		if failed >= 0 && sample.Tick > failed {
-			end = i + 1
 			break
 		}
+		var changes []string
+		for _, key := range slices.Sorted(maps.Keys(sample.Values)) {
+			if value := string(sample.Values[key]); last[key] != value {
+				last[key] = value
+				changes = append(changes, key+" = "+value)
+			}
+		}
+		if len(changes) > 0 {
+			lines = append(lines, fmt.Sprintf("        tick %d  %s", sample.Tick, strings.Join(changes, "  ")))
+		}
 	}
-	shown := trace[max(0, end-12):end]
-	if len(shown) > 0 {
-		fmt.Fprintln(w, "      watched values up to the first failure (--json has all):")
+	if len(lines) == 0 {
+		return
 	}
-	for _, sample := range shown {
-		fmt.Fprintf(w, "        tick %d  %s\n", sample.Tick, sample.Values)
+	fmt.Fprintln(w, "      changes in watched values before the first failure (--json has all):")
+	for _, line := range lines[max(0, len(lines)-12):] {
+		fmt.Fprintln(w, line)
 	}
+}
+
+// at formats a position, which engine errors do not always have.
+func at(position string) string {
+	if position == "" {
+		return ""
+	}
+	return " (" + position + ")"
 }
 
 // parseInterleaved accepts flags before and after positional arguments.
@@ -258,6 +278,9 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			word = "FAIL"
 		}
 		fmt.Fprintf(w, "%s  %s  seed %d  %d ticks in %dms  %s\n", word, r.Scenario, r.Seed, r.Ticks, r.WallMS, r.Status)
+		for _, text := range r.Warnings {
+			fmt.Fprintf(w, "      warning: %s\n", text)
+		}
 		if r.OK {
 			continue
 		}
@@ -276,7 +299,7 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			fmt.Fprintf(w, "      steps[%d]: %s: %s\n", x.Index, x.Check, detail)
 		}
 		for _, x := range r.Errors {
-			fmt.Fprintf(w, "      %s at tick %d: %s (%s)\n", x.Kind, x.Tick, x.Message, x.At)
+			fmt.Fprintf(w, "      %s at tick %d: %s%s\n", x.Kind, x.Tick, x.Message, at(x.At))
 		}
 		printTrace(w, r.Trace, failed)
 		if len(r.Expects) == 0 && len(r.Errors) == 0 && r.LogTail != "" {

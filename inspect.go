@@ -137,7 +137,7 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 
 func printInspect(w io.Writer, rep *InspectReport, find string) {
 	for _, x := range rep.Errors {
-		fmt.Fprintf(w, "%s at tick %d: %s (%s)\n", x.Kind, x.Tick, x.Message, x.At)
+		fmt.Fprintf(w, "%s at tick %d: %s%s\n", x.Kind, x.Tick, x.Message, at(x.At))
 	}
 	v := rep.View
 	switch {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,8 +60,8 @@ type EngineError struct {
 }
 
 type Sample struct {
-	Tick   int             `json:"tick"`
-	Values json.RawMessage `json:"values"`
+	Tick   int                        `json:"tick"`
+	Values map[string]json.RawMessage `json:"values"`
 }
 
 // Result is the outcome of one run.
@@ -76,6 +77,7 @@ type Result struct {
 	Errors   []EngineError  `json:"errors"`
 	Dropped  int            `json:"errors_dropped,omitempty"`
 	Trace    []Sample       `json:"trace,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"`
 	LogTail  string         `json:"log_tail,omitempty"`
 
 	hashes []string
@@ -303,6 +305,11 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
 	res.view, res.edit = wire.Inspect, wire.Edit
+	for _, path := range s.Watch {
+		if !slices.ContainsFunc(wire.Trace, func(x Sample) bool { v, ok := x.Values[path]; return ok && string(v) != "null" }) {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("watched %q was never found; paths start below the scene's root, which is \".\", like .:score", path))
+		}
+	}
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
 	res.OK = wire.Status == "completed" && wire.Dropped == 0
 	if runErr != nil {
@@ -310,7 +317,10 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		res.OK, res.Status = false, "bad_exit: "+runErr.Error()
 	}
 	for _, x := range wire.Expects {
-		x.Check = s.Steps[x.Index].describe()
+		// Index counts the steps in the file; inspect drops some of them.
+		if i := slices.IndexFunc(s.Steps, func(step Step) bool { return step.Index == x.Index }); i >= 0 {
+			x.Check = s.Steps[i].describe()
+		}
 		res.OK = res.OK && x.OK
 		res.Expects = append(res.Expects, x)
 	}

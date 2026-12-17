@@ -141,7 +141,7 @@ Times are physics ticks from 0. `scene` defaults to the main scene and `ticks` t
 |---|---|
 | `press`, `release` | Hold or let go of an input action |
 | `tap` | Press an action for `for` ticks (default 2) |
-| `key` | Press a key by name, such as `K` or `Space` |
+| `key` | Press a key, mouse or gamepad input by name, such as `K`, `pad:a` or `stick:left` |
 | `click` | `[x, y]`, a Control path, or `text:LABEL` for a visible control |
 | `when` | Added to any input above, with `op`, `value` and `within`: waits for the condition, and fails if it never comes true |
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |

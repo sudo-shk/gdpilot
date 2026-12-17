@@ -335,7 +335,7 @@ func replaceFile(path string, data []byte) error {
 }
 
 func printScene(w io.Writer, rep *SceneReport, dryRun bool) {
-	if rep.SceneView != nil {
+	if rep.SceneView != nil && !rep.Saved { // after a save, the edits are already known
 		for _, n := range rep.Nodes {
 			depth := 0
 			name := n.Path

@@ -89,7 +89,7 @@ func TestInputWaitsForCondition(t *testing.T) {
 	}
 	var out strings.Builder
 	printReport(&out, &rep, false)
-	contains(t, out.String(), "steps[0]: tap jump when Player:position:x > 9999", `tick 20  {"Player:position:x":50`)
+	contains(t, out.String(), "steps[0]: tap jump when Player:position:x > 9999", "tick 0  Player:position:x = 50")
 }
 
 func TestWhenNeedsALimit(t *testing.T) {
@@ -125,6 +125,74 @@ func TestInputBindings(t *testing.T) {
 	}
 	var played Report
 	cli(t, dir, true, &played, "play", path)
+}
+
+func TestGamepadAndMouseReachTheGame(t *testing.T) {
+	dir := project(t, nil)
+	var any map[string]json.RawMessage
+	cli(t, dir, true, &any, "input", "jump", "pad:a", "mouse:right")
+	cli(t, dir, true, &any, "input", "right", "rstick:right")
+	path := filepath.Join(dir, "pad.json")
+	if err := os.WriteFile(path, []byte(`{"watch":["Playr:position","Player:jumps"],"steps":[
+		{"at":10,"key":"pad:a"},
+		{"at":12,"expect":"Player:jumps","op":"==","value":1},
+		{"at":80,"key":"mouse:right"},
+		{"at":82,"expect":"Player:jumps","op":"==","value":2},
+		{"at":100,"key":"rstick:right","for":30},
+		{"at":131,"expect":"Player:position:x","op":">","value":140},
+		{"at":131,"expect":"Player:velocity:x","op":"==","value":0,"within":3}
+	]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var rep Report
+	cli(t, dir, true, &rep, "play", path)
+	if w := rep.Results[0].Warnings; len(w) != 1 || !strings.Contains(w[0], "Playr") {
+		t.Errorf("%v", w)
+	}
+}
+
+func TestEnterPressesTheFocusedButton(t *testing.T) {
+	dir := project(t, map[string]string{"menu.gd": "extends Control\nvar started := 0\nfunc _ready() -> void:\n\t$Start.grab_focus()\nfunc _on_start() -> void:\n\tstarted += 1\n"})
+	edit(t, dir, true, "menu.tscn", `[
+		{"set":".","values":{"script":"res://menu.gd"}},
+		{"add":"Start","type":"Button","values":{"text":"Start"}},
+		{"connect":"Start:pressed","to":".","method":"_on_start"}
+	]`, "--new", "Control")
+	path := filepath.Join(dir, "press.json")
+	press := func(inputs ...string) {
+		t.Helper()
+		for _, input := range inputs {
+			text := `{"scene":"res://menu.tscn","steps":[{"at":5,` + input + `},{"at":10,"expect":".:started","op":"==","value":1}]}`
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var rep Report
+			cli(t, dir, true, &rep, "play", path)
+		}
+	}
+	// With Godot's own bindings, whose device ids depend on the version.
+	press(`"key":"Enter"`, `"key":"Space"`, `"tap":"ui_accept"`)
+	// As the skill advises, since ui_accept has no gamepad button by default.
+	var any map[string]json.RawMessage
+	cli(t, dir, true, &any, "input", "ui_accept", "Enter", "Space", "pad:a")
+	press(`"key":"Enter"`, `"key":"pad:a"`)
+}
+
+// inspect drops expectations, which used to shift the step numbers and crash.
+func TestInspectScenarioMixingExpectAndWhen(t *testing.T) {
+	dir := project(t, nil)
+	path := filepath.Join(dir, "mixed.json")
+	if err := os.WriteFile(path, []byte(`{"steps":[
+		{"at":5,"expect":"Player","op":"exists"},
+		{"at":10,"when":"Player","op":"exists","within":20,"tap":"jump"}
+	]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var rep InspectReport
+	cli(t, dir, true, &rep, "inspect", path, "--node", "Player")
+	if string(rep.View.Detail.Variables["jumps"]) != "1" {
+		t.Errorf("%+v", rep.View.Detail)
+	}
 }
 
 func TestSetInputLeavesTheRestAlone(t *testing.T) {

@@ -42,6 +42,7 @@ Leave out `[autoload]` if you have none. Bind controls with `gdpilot input`, not
 
 ```bash
 gdpilot input jump Space W pad:a       # sets all bindings of one action
+gdpilot input aim_left Left mouse:right stick:left rstick:left   # left and right stick
 gdpilot input                          # lists every action
 ```
 
@@ -83,6 +84,8 @@ Edits are a JSON list, applied in order. One mistake and nothing is saved.
 - Vectors are lists, colors are `"#rrggbb"` or names, and resources are `res://` paths or
   `{"new": "Type", ...}`. Enums take the constant from `gdpilot api`, like `"MOUSE_FILTER_IGNORE"`.
   Anything else: `{"var": "Transform2D(...)"}`.
+- Any property in the editor's inspector works, including `unique_name_in_owner` and
+  `theme_override_font_sizes/font_size`, even the few that `gdpilot api` does not list.
 - For menus, give the root Control `"anchors_preset": "PRESET_FULL_RECT"` and a container inside it
   `"PRESET_CENTER"`. Children of containers are placed by the container, so use `size_flags_*` there.
 
@@ -115,17 +118,22 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 
 - Times are physics ticks, normally 60 per second.
 - Inputs: `press` and `release` hold an action until you let go. `tap` (an action), `key` (a key such as
-  `"Space"`, `"Enter"` or `"Left"`) and `click` (`"text:LABEL"`, a node path or `[x, y]`) last `for`
+  `"Space"`, or any name `gdpilot input` takes, like `"pad:a"`) and `click` (`"text:LABEL"`, a node path or `[x, y]`) last `for`
   ticks, 2 by default.
 - `op` is `==`, `!=`, `<`, `<=`, `>`, `>=`, or `exists` and `missing`, which take no `value`.
 - `when` makes an input wait for the game. Use it for jumps and anything else that depends on
   position, instead of working out ticks. If it never comes true, the run fails.
-- Paths start at the current scene; `/root/Name` reaches autoloads.
+- Paths start below the current scene's root. The root itself is `.`, so its score is `.:score`.
+  `/root/Name` reaches autoloads.
+- A run lasts until the last tick any step could need, even if everything came true earlier.
 - `within` waits for something to become true. Prefer it to guessing an exact tick.
 - When a run fails, the `watch` values before the failure are printed. `--fail-fast` stops at the first
   failed step. `inspect` the same scenario with `--at` to look around at that moment.
-- `gdpilot play FILE --repeat 3` finds state that differs between identical runs.
-- `gdpilot swarm DIR --seeds 1..20` runs every scenario with many seeds in parallel.
+- `gdpilot play FILE --repeat 3` compares positions, velocities and script variables between
+  identical runs, and names what differs.
+- `gdpilot swarm DIR --seeds 1..20` runs every scenario with many seeds in parallel, instead of the
+  seed in the file.
+- For long or repetitive scenarios, generate the JSON with a script.
 
 ## Traps
 
@@ -133,4 +141,5 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 - Count `delta` for cooldowns and timers. `Time.get_ticks_msec()` is wrong here, because tests run
   faster than real time.
 - Give nodes made in code a `name`, or they can only be found as `@Node@12`.
+- A gamepad cannot press menu buttons until you bind it: `gdpilot input ui_accept Enter Space pad:a`.
 - There are no screenshots. Check layout with the positions and sizes that `inspect` reports.
