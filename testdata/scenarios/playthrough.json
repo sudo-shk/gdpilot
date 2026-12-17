@@ -1,0 +1,22 @@
+{
+  "seed": 42,
+  "watch": ["Player:position", ".:score"],
+  "watch_every": 30,
+  "steps": [
+    {"at": 10, "expect": "Player:jumps", "op": "==", "value": 0},
+    {"at": 10, "tap": "jump"},
+    {"at": 11, "expect": "Player:position:y", "op": "<", "value": 240, "within": 30},
+    {"at": 60, "expect": "Player:jumps", "op": "==", "value": 1},
+    {"at": 60, "press": "right"},
+    {"at": 60, "expect": ".:score", "op": "==", "value": 1, "within": 120},
+    {"at": 180, "release": "right"},
+    {"at": 185, "click": "Button"},
+    {"at": 190, "expect": ".:clicks", "op": "==", "value": 1},
+    {"at": 190, "click": "text:Go"},
+    {"at": 195, "expect": ".:clicks", "op": "==", "value": 2},
+    {"at": 190, "key": "K"},
+    {"at": 195, "expect": ".:keys", "op": "==", "value": 1},
+    {"at": 195, "expect": ".:saves", "op": "==", "value": 1},
+    {"at": 195, "expect": "Enemy", "op": "missing"}
+  ]
+}

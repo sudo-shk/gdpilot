@@ -1,0 +1,1 @@
+{"steps":[{"at":5,"tap":"jmp"},{"at":5,"expect":"Player:hp","op":"==","value":3},{"at":6,"expect":"Player:jumps","op":">","value":0,"within":10}]}

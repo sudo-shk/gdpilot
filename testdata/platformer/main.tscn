@@ -1,0 +1,40 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+[ext_resource type="Script" path="res://player.gd" id="2"]
+
+[sub_resource type="RectangleShape2D" id="floor"]
+size = Vector2(2000, 20)
+
+[sub_resource type="RectangleShape2D" id="body"]
+size = Vector2(20, 40)
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Floor" type="StaticBody2D" parent="."]
+position = Vector2(500, 310)
+
+[node name="Shape" type="CollisionShape2D" parent="Floor"]
+shape = SubResource("floor")
+
+[node name="Player" type="CharacterBody2D" parent="."]
+position = Vector2(50, 270)
+script = ExtResource("2")
+
+[node name="Shape" type="CollisionShape2D" parent="Player"]
+shape = SubResource("body")
+
+[node name="Coin" type="Area2D" parent="."]
+position = Vector2(200, 280)
+
+[node name="Shape" type="CollisionShape2D" parent="Coin"]
+shape = SubResource("body")
+
+[node name="Button" type="Button" parent="."]
+offset_left = 400.0
+offset_top = 20.0
+offset_right = 500.0
+offset_bottom = 60.0
+focus_mode = 0
+text = "Go"

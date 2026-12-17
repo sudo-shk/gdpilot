@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Scenario is a scripted playtest. Ticks are physics ticks, counted from 0.
+type Scenario struct {
+	Scene       string   `json:"scene,omitempty"`
+	Seed        int64    `json:"seed"`
+	Ticks       int      `json:"ticks"`
+	Steps       []Step   `json:"steps,omitempty"`
+	Watch       []string `json:"watch,omitempty"`
+	WatchEvery  int      `json:"watch_every,omitempty"`
+	HashEvery   int      `json:"hash_every"`
+	AllowErrors []string `json:"allow_errors,omitempty"`
+	IgnoreState []string `json:"ignore_state,omitempty"`
+}
+
+// Step is one input or one expectation; exactly one of the kinds is set.
+type Step struct {
+	At      int             `json:"at"`
+	Press   string          `json:"press,omitempty"`
+	Release string          `json:"release,omitempty"`
+	Tap     string          `json:"tap,omitempty"`
+	Key     string          `json:"key,omitempty"`
+	Click   json.RawMessage `json:"click,omitempty"`
+	For     int             `json:"for,omitempty"`
+	Expect  string          `json:"expect,omitempty"`
+	Op      string          `json:"op,omitempty"`
+	Value   json.RawMessage `json:"value,omitempty"`
+	Within  int             `json:"within,omitempty"`
+	Index   int             `json:"index"`
+}
+
+func loadScenario(path string) (*Scenario, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	s, err := parseScenario(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return s, nil
+}
+
+func parseScenario(data []byte) (*Scenario, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields() // a typo must not silently skip a check
+	var s Scenario
+	if err := dec.Decode(&s); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected content after the scenario object")
+	}
+	if s.Ticks < 0 || s.HashEvery < 0 || s.WatchEvery < 0 {
+		return nil, errors.New("ticks, hash_every and watch_every must not be negative")
+	}
+	end := 0
+	for i := range s.Steps {
+		step := &s.Steps[i]
+		step.Index = i
+		last, err := step.validate()
+		if err != nil {
+			return nil, fmt.Errorf("steps[%d]: %w", i, err)
+		}
+		end = max(end, last)
+	}
+	if s.Ticks == 0 {
+		s.Ticks = max(end, 1)
+	} else if end > s.Ticks {
+		return nil, fmt.Errorf("a step runs until tick %d but ticks is %d", end, s.Ticks)
+	}
+	if s.HashEvery == 0 {
+		s.HashEvery = 10
+	}
+	if s.WatchEvery == 0 {
+		s.WatchEvery = 10
+	}
+	return &s, nil
+}
+
+// validate checks one step, fills defaults and returns the last tick it needs.
+func (s *Step) validate() (int, error) {
+	kinds := 0
+	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != ""} {
+		if set {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect")
+	}
+	if s.At < 0 || s.For < 0 || s.Within < 0 {
+		return 0, errors.New("at, for and within must not be negative")
+	}
+	if s.Expect != "" {
+		if s.For != 0 {
+			return 0, errors.New("for applies to inputs; use within on an expect")
+		}
+		switch s.Op {
+		case "exists", "missing":
+			if len(s.Value) > 0 {
+				return 0, fmt.Errorf("op %q takes no value", s.Op)
+			}
+		case "==", "!=", "<", "<=", ">", ">=":
+			if len(s.Value) == 0 {
+				return 0, fmt.Errorf("op %q needs a value", s.Op)
+			}
+			if !strings.Contains(s.Expect, ":") {
+				return 0, fmt.Errorf("expect %q needs a property, like Player:position:y", s.Expect)
+			}
+		default:
+			return 0, fmt.Errorf("unknown op %q; use == != < <= > >= exists missing", s.Op)
+		}
+		return s.At + s.Within, nil
+	}
+	if s.Op != "" || len(s.Value) > 0 || s.Within != 0 {
+		return 0, errors.New("op, value and within only apply to expect")
+	}
+	if s.Press != "" || s.Release != "" {
+		if s.For != 0 {
+			return 0, errors.New("for applies to tap, key and click")
+		}
+		return s.At, nil
+	}
+	if len(s.Click) > 0 {
+		var point [2]float64
+		var name string
+		var raw []float64
+		if json.Unmarshal(s.Click, &name) != nil &&
+			(json.Unmarshal(s.Click, &raw) != nil || len(raw) != len(point)) {
+			return 0, errors.New("click takes [x, y], a Control node path or text:LABEL")
+		}
+	}
+	if s.For == 0 {
+		s.For = 2
+	}
+	return s.At + s.For, nil
+}
+
+// expandPaths turns files and directories into a sorted list of scenario files.
+func expandPaths(args []string) ([]string, error) {
+	var out []string
+	for _, arg := range args {
+		info, err := os.Stat(arg)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			out = append(out, arg)
+			continue
+		}
+		found, err := filepath.Glob(filepath.Join(arg, "*.json"))
+		if err != nil {
+			return nil, err
+		}
+		if len(found) == 0 {
+			return nil, fmt.Errorf("no .json scenarios in %s", arg)
+		}
+		sort.Strings(found)
+		out = append(out, found...)
+	}
+	return out, nil
+}

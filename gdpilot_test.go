@@ -1,0 +1,111 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestParseScenarioRejectsMistakes(t *testing.T) {
+	cases := map[string]string{
+		`{"stepz":[]}`:         "unknown field",
+		`{"steps":[{"at":1}]}`: "exactly one",
+		`{"steps":[{"at":1,"tap":"a","press":"b"}]}`:             "exactly one",
+		`{"steps":[{"at":1,"expect":"A:b","op":"=","value":1}]}`: "unknown op",
+		`{"steps":[{"at":1,"expect":"A:b","op":"=="}]}`:          "needs a value",
+		`{"steps":[{"at":1,"expect":"A","op":"==","value":1}]}`:  "needs a property",
+		`{"steps":[{"at":1,"click":[1]}]}`:                       "click takes",
+		`{"ticks":5,"steps":[{"at":9,"press":"a"}]}`:             "ticks is 5",
+		`{} {}`: "unexpected content",
+	}
+	for input, want := range cases {
+		if _, err := parseScenario([]byte(input)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", input, err, want)
+		}
+	}
+}
+
+func TestParseScenarioInfersTicks(t *testing.T) {
+	s, err := parseScenario([]byte(`{"steps":[{"at":5,"tap":"a"},{"at":6,"expect":"A:b","op":"==","value":1,"within":10}]}`))
+	if err != nil || s.Ticks != 16 || s.Steps[0].For != 2 {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+}
+
+func TestParseSeeds(t *testing.T) {
+	if got, err := parseSeeds("3..5"); err != nil || len(got) != 3 || got[2] != 5 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	for _, bad := range []string{"x", "5..3", "1.."} {
+		if _, err := parseSeeds(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+// report runs the CLI against the fixture game with a real Godot.
+func report(t *testing.T, wantOK bool, args ...string) Report {
+	t.Helper()
+	if _, err := exec.LookPath("godot"); err != nil {
+		t.Skip("godot not installed")
+	}
+	var out, errOut bytes.Buffer
+	ok, err := run(t.Context(), append(args, "--project", "testdata/platformer", "--json"), &out, &errOut)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	var rep Report
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if ok != wantOK || rep.OK != wantOK {
+		t.Fatalf("ok = %v, want %v\n%s", ok, wantOK, out.String())
+	}
+	return rep
+}
+
+func TestPlaythroughPassesAcrossSeedsWithoutDrift(t *testing.T) {
+	rep := report(t, true, "swarm", "testdata/scenarios", "--seeds", "1..5", "--repeat", "3")
+	if rep.Runs != 15 || rep.Passed != 15 {
+		t.Fatalf("passed %d of %d", rep.Passed, rep.Runs)
+	}
+}
+
+func TestScriptErrorFailsRun(t *testing.T) {
+	r := report(t, false, "play", "testdata/bad/script_error.json").Results[0]
+	if len(r.Errors) != 1 || r.Errors[0].At != "res://broken.gd:7" {
+		t.Fatalf("errors: %+v", r.Errors)
+	}
+}
+
+func TestWrongChecksExplainThemselves(t *testing.T) {
+	r := report(t, false, "play", "testdata/bad/wrong_checks.json").Results[0]
+	if !strings.Contains(r.Expects[0].Reason, "'hp' not found") || string(r.Expects[1].Actual) != "0" {
+		t.Fatalf("expects: %+v", r.Expects)
+	}
+	if len(r.Errors) == 0 || !strings.Contains(r.Errors[0].Message, "unknown input action 'jmp'") {
+		t.Fatalf("errors: %+v", r.Errors)
+	}
+}
+
+func TestHangTimesOut(t *testing.T) {
+	if r := report(t, false, "play", "testdata/bad/hang.json", "--timeout", "3s").Results[0]; r.Status != "timeout" {
+		t.Fatalf("status %s", r.Status)
+	}
+}
+
+func TestMissingSceneFails(t *testing.T) {
+	if r := report(t, false, "play", "testdata/bad/no_scene.json").Results[0]; r.Status != "scene_failed" {
+		t.Fatalf("status %s", r.Status)
+	}
+}
+
+func TestDriftNamesTheValue(t *testing.T) {
+	rep := report(t, false, "play", "testdata/bad/drift.json", "--repeat", "2")
+	if len(rep.Drift) != 1 || len(rep.Drift[0].Values) != 2 ||
+		rep.Drift[0].Values[0].State != "/root/Main:model" || rep.Drift[0].Values[1].State != "/root/Main:wall_clock" {
+		t.Fatalf("drift: %+v", rep.Drift)
+	}
+}
