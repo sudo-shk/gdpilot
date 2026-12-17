@@ -81,6 +81,9 @@ func parseScenario(data []byte) (*Scenario, error) {
 	} else if end > s.Ticks {
 		return nil, fmt.Errorf("a step runs until tick %d but ticks is %d", end, s.Ticks)
 	}
+	if _, err := compileAll(s.AllowErrors); err != nil {
+		return nil, err
+	}
 	if s.HashEvery == 0 {
 		s.HashEvery = 10
 	}

@@ -54,7 +54,7 @@ func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int) (*R
 		wg.Go(func() {
 			for i := range next {
 				job := jobs[i/repeat]
-				res, err := e.Run(ctx, job.Name, job.Scenario, repeat > 1, -1)
+				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1})
 				if err != nil {
 					cancel(err)
 					continue
@@ -115,11 +115,11 @@ func findDrift(ctx context.Context, e *Engine, job Job, runs []*Result) (*Drift,
 		return nil, nil
 	}
 	d := &Drift{Scenario: job.Name, Seed: job.Scenario.Seed, Tick: at * job.Scenario.HashEvery, Values: []DriftValue{}}
-	a, err := e.Run(ctx, job.Name, job.Scenario, false, d.Tick)
+	a, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Dump: true, DumpAt: d.Tick})
 	if err != nil {
 		return nil, err
 	}
-	b, err := e.Run(ctx, job.Name, job.Scenario, false, d.Tick)
+	b, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Dump: true, DumpAt: d.Tick})
 	if err != nil {
 		return nil, err
 	}

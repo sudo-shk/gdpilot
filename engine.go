@@ -27,8 +27,10 @@ type Engine struct {
 	Project string
 	Timeout time.Duration
 	tps     int
-	runner  string
-	tmp     string
+
+	hasMainScene bool
+	runner       string
+	tmp          string
 }
 
 type ExpectResult struct {
@@ -44,7 +46,8 @@ type EngineError struct {
 	Tick    int    `json:"tick"`
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
-	At      string `json:"at"`
+	At      string `json:"at,omitempty"`
+	Target  string `json:"target,omitempty"`
 }
 
 type Sample struct {
@@ -69,6 +72,7 @@ type Result struct {
 
 	hashes []string
 	dump   map[string]json.RawMessage
+	view   json.RawMessage
 }
 
 type wireResult struct {
@@ -82,6 +86,7 @@ type wireResult struct {
 	Trace      []Sample                   `json:"trace"`
 	Hashes     []string                   `json:"hashes"`
 	Dump       map[string]json.RawMessage `json:"dump"`
+	Inspect    json.RawMessage            `json:"inspect"`
 }
 
 var tpsPattern = regexp.MustCompile(`(?m)^common/physics_ticks_per_second=(\d+)`)
@@ -105,6 +110,7 @@ func newEngine(godot, project string, timeout time.Duration) (*Engine, error) {
 			e.tps = n
 		}
 	}
+	e.hasMainScene = bytes.Contains(config, []byte("\nrun/main_scene="))
 	if e.tmp, err = os.MkdirTemp("", "gdpilot-"); err != nil {
 		return nil, err
 	}
@@ -138,27 +144,46 @@ func (e *Engine) exec(ctx context.Context, env []string, args ...string) (string
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
-// Import refreshes Godot's import cache. mode is auto, always or never.
-func (e *Engine) Import(ctx context.Context, mode string) (bool, error) {
+var importError = regexp.MustCompile(`^(?:USER )?ERROR: |Failed loading resource|Cannot open file`)
+
+// Import refreshes Godot's import cache and returns the errors it reported.
+// mode is auto, always or never. The errors are kept beside the stamp, so a
+// skipped import still reports what the last one found.
+func (e *Engine) Import(ctx context.Context, mode string) ([]string, error) {
 	if mode == "never" {
-		return false, nil
+		return nil, nil
 	}
 	stamp, err := e.stampPath()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if mode == "auto" && !e.stale(stamp) {
-		return false, nil
+		if data, err := os.ReadFile(stamp); err == nil {
+			var kept []string
+			if json.Unmarshal(data, &kept) == nil {
+				return kept, nil
+			}
+		}
 	}
 	out, err := e.exec(ctx, []string{"GODOT_MCP_RUNTIME=0"},
 		"--headless", "--recovery-mode", "--path", e.Project, "--import")
 	if err != nil {
-		return true, fmt.Errorf("import failed: %w\n%s", err, tail(out, 20))
+		return nil, fmt.Errorf("import failed: %w\n%s", err, tail(out, 20))
+	}
+	found := []string{}
+	for line := range strings.Lines(out) {
+		if line = strings.TrimSpace(line); importError.MatchString(line) {
+			found = append(found, line)
+		}
+	}
+	data, err := json.Marshal(found)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o755); err != nil {
-		return true, err
+		return nil, err
 	}
-	return true, os.WriteFile(stamp, []byte(e.Project), 0o644)
+	return found, os.WriteFile(stamp, data, 0o644)
 }
 
 func (e *Engine) stampPath() (string, error) {
@@ -197,9 +222,17 @@ func (e *Engine) stale(stamp string) bool {
 	return err != nil
 }
 
+// RunOptions are the extras a run can ask the in-game runner for.
+type RunOptions struct {
+	Hash    bool            `json:"hash"`              // record state checkpoints; slow for large games
+	DumpAt  int             `json:"dump_at,omitempty"` // capture full state at this tick, if Dump
+	Dump    bool            `json:"dump"`
+	Inspect *InspectRequest `json:"inspect,omitempty"`
+	Check   []string        `json:"check,omitempty"` // load these files instead of playing
+}
+
 // Run plays one scenario in its own process with its own user:// directory.
-// hash records state checkpoints, which is slow for large games; dumpAt >= 0 also captures the full state at that tick.
-func (e *Engine) Run(ctx context.Context, name string, s *Scenario, hash bool, dumpAt int) (*Result, error) {
+func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOptions) (*Result, error) {
 	dir, err := os.MkdirTemp(e.tmp, "run-")
 	if err != nil {
 		return nil, err
@@ -207,9 +240,8 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, hash bool, d
 	defer os.RemoveAll(dir)
 	input := struct {
 		*Scenario
-		Hash   bool `json:"hash"`
-		DumpAt int  `json:"dump_at"`
-	}{s, hash, dumpAt}
+		RunOptions
+	}{s, opts}
 	data, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
@@ -248,6 +280,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, hash bool, d
 	}
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
+	res.view = wire.Inspect
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
 	res.OK = wire.Status == "completed" && wire.Dropped == 0
 	if runErr != nil {

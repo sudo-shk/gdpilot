@@ -1,8 +1,8 @@
 # gdpilot
 
-Headless, scripted playtests for Godot projects, built for coding agents and CI.
+Lets coding agents and CI build and test Godot games without opening the editor.
 It runs the real game without a window, faster than real time, many copies at once.
-Nothing is added to your project: the in-game runner is injected with `--script`.
+No addon is needed: the in-game runner is injected with `--script`.
 
 Early prototype. Needs Godot 4.5+ (it uses the `Logger` API). Tested only on Linux with 4.7.2.
 
@@ -15,12 +15,38 @@ mise install && mise exec -- go build -o gdpilot .
 ## Use
 
 ```bash
+gdpilot check                                   # what is broken?
+gdpilot inspect                                 # what is on screen, and what can I click?
 gdpilot play  jump.json --project path/to/game
 gdpilot play  jump.json --repeat 3              # same seed, compare state
 gdpilot swarm scenarios/ --seeds 1..20 --json   # everything, in parallel
 ```
 
 Exit codes: 0 passed, 1 a run failed or drifted, 2 bad usage or setup.
+
+### check
+
+Imports the project, loads every script, scene, resource and shader in one Godot process, then runs
+the main scene for 60 ticks. All problems are reported at once, with file and line.
+
+```bash
+gdpilot check player.gd enemies/orc.tscn --boot none
+```
+
+`--boot SCENE` runs another scene, `--allow REGEX` ignores an error and `--addons` includes `addons/`.
+Shaders are loaded but not compiled, because headless Godot has no renderer.
+
+### inspect
+
+Lists input actions, clickable controls (each with a target that `click` accepts) and the node tree.
+
+```bash
+gdpilot inspect --at 120                        # later in the game
+gdpilot inspect start_run.json --find enemy     # after playing a scenario's inputs
+gdpilot inspect --node Player                   # variables, methods, signals, connections
+```
+
+`--find` matches a node's name, script file, group or class, including parent classes.
 
 ## Scenario
 
@@ -60,8 +86,12 @@ replays and names the values that differ.
 
 Hashing only happens with `--repeat`, because it slows large games down.
 
-Expect matching runs on the same machine and build only. Wall-clock time, threads, `randomize()`
-and unseeded `RandomNumberGenerator` objects can all cause drift.
+Expect matching runs on the same machine and build only. Common causes of drift:
+
+- `RandomNumberGenerator.randomize()`. Seed it from the global generator instead: `rng.seed = randi()`.
+- `Time.get_ticks_msec()` and other wall-clock time in game logic. Because the game runs faster than
+  real time, a one-second cooldown also lasts far more ticks than it should. Count `delta` instead.
+- Threads and threaded loading.
 
 ## Limits
 

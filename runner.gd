@@ -4,7 +4,7 @@ extends SceneTree
 
 const PROTOCOL := 1
 const MAX_DEPTH := 8
-const MAX_ERRORS := 100
+const MAX_ERRORS := 500
 
 
 class ErrorLog extends Logger:
@@ -12,14 +12,13 @@ class ErrorLog extends Logger:
 	var items: Array[Dictionary] = []
 	var dropped := 0
 	var tick := -1
+	var target := ""
 
 	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, backtraces: Array[ScriptBacktrace]) -> void:
 		var at := "%s:%d" % [file, line]
-		for trace in backtraces:
-			if trace.get_frame_count() > 0:
-				at = "%s:%d" % [trace.get_frame_file(0), trace.get_frame_line(0)]
-				break
+		if not file.begins_with("res://"):
+			at = _project_frame(backtraces)
 		lock.lock()
 		if items.size() < MAX_ERRORS:
 			items.append({
@@ -27,10 +26,19 @@ class ErrorLog extends Logger:
 				"kind": ["error", "warning", "script", "shader"][clampi(error_type, 0, 3)],
 				"message": rationale if not rationale.is_empty() else code,
 				"at": at,
+				"target": target,
 			})
 		else:
 			dropped += 1
 		lock.unlock()
+
+	## The innermost frame in project code; engine and runner frames don't help.
+	func _project_frame(backtraces: Array[ScriptBacktrace]) -> String:
+		for backtrace in backtraces:
+			for i in backtrace.get_frame_count():
+				if backtrace.get_frame_file(i).begins_with("res://"):
+					return "%s:%d" % [backtrace.get_frame_file(i), backtrace.get_frame_line(i)]
+		return ""
 
 
 var scenario: Dictionary
@@ -44,6 +52,7 @@ var expect_results: Array[Dictionary] = []
 var trace: Array[Dictionary] = []
 var hashes: Array[String] = []
 var dump: Dictionary = {}
+var inspection: Dictionary = {}
 var property_cache: Dictionary = {}
 var hashing := false
 var seen: Dictionary = {}
@@ -61,6 +70,11 @@ func _init() -> void:
 
 func _initialize() -> void:
 	root.tree_entered.connect(_resize_window, CONNECT_ONE_SHOT)
+	if scenario.has("check"):
+		_check_files(scenario.check)
+		_finish("completed")
+		quit()
+		return
 	var path: String = scenario.get("scene", "")
 	if path.is_empty():
 		path = ProjectSettings.get_setting("application/run/main_scene", "")
@@ -183,12 +197,14 @@ func _physics_process(_delta: float) -> bool:
 	_check_expects()
 	if scenario.hash and tick % int(scenario.hash_every) == 0:
 		_checkpoint()
-	if tick == int(scenario.get("dump_at", -1)):
+	if scenario.dump and tick == int(scenario.get("dump_at", 0)):
 		dump = _state()
 	var every := int(scenario.get("watch_every", 10))
 	if scenario.has("watch") and tick % every == 0:
 		_sample()
 	if tick >= total:
+		if scenario.has("inspect"):
+			inspection = _inspect(scenario.inspect)
 		_finish("completed")
 		return true
 	for what: Callable in events.get(tick, []):
@@ -311,6 +327,8 @@ func _plain(value: Variant, depth := 0) -> Variant:
 			return [value.x, value.y]
 		TYPE_VECTOR3, TYPE_VECTOR3I:
 			return [value.x, value.y, value.z]
+		TYPE_RECT2, TYPE_RECT2I:
+			return [value.position.x, value.position.y, value.size.x, value.size.y]
 		TYPE_COLOR:
 			return [value.r, value.g, value.b, value.a]
 		TYPE_OBJECT:
@@ -393,6 +411,183 @@ func _properties(node: Object) -> Array:
 	return names
 
 
+## Loads every file so the engine reports what is wrong with it.
+func _check_files(files: Array) -> void:
+	for path: String in files:
+		errors.target = path
+		print("GDPILOT_CHECK ", path)
+		var before := errors.items.size() + errors.dropped
+		if load(path) == null and errors.items.size() + errors.dropped == before:
+			push_error("failed to load")
+	errors.target = ""
+
+
+func _inspect(request: Dictionary) -> Dictionary:
+	if not String(request.get("node", "")).is_empty():
+		var node := _node(request.node)
+		return {"detail": _detail(node)} if node != null else {"missing": request.node}
+	var listed: Array[Dictionary] = []
+	var limit := int(request.max)
+	var omitted := 0
+	var wanted := String(request.get("find", "")).to_lower()
+	var queue: Array = [[current_scene, 0]] if current_scene != null else []
+	# Autoloads, and anything else the game put beside the scene.
+	for child in root.get_children():
+		if child != current_scene:
+			queue.append([child, 0])
+	while not queue.is_empty():
+		var entry: Array = queue.pop_front()
+		if not wanted.is_empty() and not _matches(entry[0], wanted):
+			pass
+		elif listed.size() < limit:
+			listed.append(_brief(entry[0], entry[1]))
+		else:
+			omitted += 1
+		var children: Array = entry[0].get_children().map(
+				func(child: Node) -> Array: return [child, entry[1] + 1])
+		children.append_array(queue)
+		queue = children
+	var actions: Array[String] = []
+	for action in InputMap.get_actions():
+		if not String(action).begins_with("ui_") and not String(action).begins_with("spatial_editor"):
+			actions.append(String(action))
+	return {
+		"scene": current_scene.scene_file_path if current_scene != null else "",
+		"viewport": _plain(root.get_visible_rect().size),
+		"actions": actions,
+		"controls": _controls(),
+		"nodes": listed,
+		"omitted": omitted,
+	}
+
+
+## Matches name, script file, group, or any class the node inherits from.
+func _matches(node: Node, wanted: String) -> bool:
+	if wanted in String(node.name).to_lower():
+		return true
+	var script: Script = node.get_script()
+	if script != null and wanted in script.resource_path.get_file().to_lower():
+		return true
+	for group in node.get_groups():
+		if String(group).to_lower() == wanted:
+			return true
+	var type := node.get_class()
+	while not type.is_empty():
+		if type.to_lower() == wanted:
+			return true
+		type = ClassDB.get_parent_class(type)
+	return false
+
+
+func _path_of(node: Node) -> String:
+	if current_scene != null and (node == current_scene or current_scene.is_ancestor_of(node)):
+		return String(current_scene.get_path_to(node))
+	return String(node.get_path())
+
+
+func _brief(node: Node, depth: int) -> Dictionary:
+	var out := {"path": _path_of(node), "type": node.get_class(), "depth": depth}
+	var script: Script = node.get_script()
+	if script != null:
+		out.script = script.resource_path
+	if node is Node2D or node is Node3D:
+		out.position = _plain(node.position)
+	if "text" in node and not str(node.get("text")).is_empty():
+		out.text = str(node.get("text")).left(80)
+	if (node is CanvasItem or node is Node3D) and not node.visible:
+		out.hidden = true
+	return out
+
+
+## What a player could click now, each with a target that `click` accepts.
+func _controls() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var texts := {}
+	for control: Control in root.find_children("*", "Control", true, false):
+		if not control.is_visible_in_tree():
+			continue
+		var text := str(control.get("text")) if "text" in control else ""
+		# click prefers buttons, so only another button makes a label ambiguous.
+		if control is BaseButton:
+			texts[text] = texts.get(text, 0) + 1
+		elif control.mouse_filter == Control.MOUSE_FILTER_IGNORE or not (
+				control is LineEdit or control is TextEdit or control is Slider
+				or control is ScrollBar or control is SpinBox
+				or control is ItemList or control is Tree or control is TabBar
+				or control.gui_input.has_connections()):
+			continue
+		var item := {
+			"click": _path_of(control),
+			"type": control.get_class(),
+			"rect": _plain(control.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, control.size)),
+		}
+		if not text.is_empty():
+			item.text = text
+		if control is BaseButton and control.disabled:
+			item.disabled = true
+		out.append(item)
+	for item in out:
+		if item.has("text") and texts.get(item.text, 0) == 1 and ClassDB.is_parent_class(item.type, "BaseButton"):
+			item.click = "text:" + String(item.text)
+	return out
+
+
+func _detail(node: Node) -> Dictionary:
+	var out := _brief(node, 0)
+	var script: Script = node.get_script()
+	var variables := {}
+	var changed := {}
+	for property in node.get_property_list():
+		var name: String = property.name
+		if property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			variables[name] = _plain(node.get(name))
+		elif property.usage & PROPERTY_USAGE_STORAGE and name != "script":
+			var value: Variant = node.get(name)
+			if value != ClassDB.class_get_property_default_value(node.get_class(), name):
+				changed[name] = _plain(value)
+	out.variables = variables
+	out.changed_properties = changed
+	out.groups = node.get_groups().map(func(group: StringName) -> String: return String(group)).filter(
+			func(group: String) -> bool: return not group.begins_with("_"))
+	out.children = node.get_children().map(
+			func(child: Node) -> String: return "%s (%s)" % [child.name, child.get_class()])
+	var methods: Array[String] = []
+	var signals: Array[String] = []
+	if script != null:
+		for method in script.get_script_method_list():
+			if not String(method.name).begins_with("@"):
+				_append_once(methods, _signature(method))
+		for item in script.get_script_signal_list():
+			_append_once(signals, _signature(item))
+	out.methods = methods
+	out.signals = signals
+	var connections: Array[String] = []
+	for item in node.get_signal_list():
+		for link in node.get_signal_connection_list(item.name):
+			var callable: Callable = link.callable
+			var owner := callable.get_object()
+			var whose := _path_of(owner) if owner is Node and owner.is_inside_tree() else "<%s>" % (
+					owner.get_class() if owner != null else "lambda")
+			# Native targets such as Viewport::canvas_parent_mark_dirty are engine wiring.
+			if owner != self and not "::" in String(callable.get_method()):
+				connections.append("%s -> %s.%s" % [item.name, whose, callable.get_method()])
+	out.connections = connections
+	return out
+
+
+func _append_once(list: Array[String], item: String) -> void:
+	if not item in list:
+		list.append(item)
+
+
+func _signature(method: Dictionary) -> String:
+	var parts: Array = method.args.map(func(arg: Dictionary) -> String:
+		var type: String = arg["class_name"] if arg["class_name"] != &"" else (
+				"Variant" if arg.type == TYPE_NIL else type_string(arg.type))
+		return "%s: %s" % [arg.name, type])
+	return "%s(%s)" % [method.name, ", ".join(parts)]
+
+
 func _finish(how: String) -> void:
 	written = true
 	for step in expects:
@@ -410,6 +605,7 @@ func _finish(how: String) -> void:
 		"trace": trace,
 		"hashes": hashes,
 		"dump": dump,
+		"inspect": inspection,
 	}
 	errors.lock.unlock()
 	var file := FileAccess.open(OS.get_environment("GDPILOT_RESULT"), FileAccess.WRITE)

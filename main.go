@@ -17,13 +17,16 @@ import (
 	"time"
 )
 
-const usage = `gdpilot: headless playtests for Godot projects
+const usage = `gdpilot: build and test Godot games without opening the editor
 
-  gdpilot play  SCENARIO.json        [flags]   run one scenario
-  gdpilot swarm SCENARIO.json|DIR... [flags]   run many in parallel
+  gdpilot check   [FILE...]              [flags]   find broken scripts, scenes and resources
+  gdpilot inspect [SCENARIO.json]        [flags]   show what is in the running game
+  gdpilot play    SCENARIO.json          [flags]   run one scripted playtest
+  gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
 
-Exit codes: 0 passed, 1 a run failed or drifted, 2 bad usage or setup.
-Run "gdpilot play -h" for flags.
+Every command takes --project DIR and --json.
+Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
+Run "gdpilot COMMAND -h" for flags.
 `
 
 func main() {
@@ -45,37 +48,92 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 		fmt.Fprint(stdout, usage)
 		return true, nil
 	}
-	command := args[0]
-	if command != "play" && command != "swarm" {
-		return false, fmt.Errorf("unknown command %q; use play or swarm", command)
+	commands := map[string]func(context.Context, *common, []string) (bool, error){
+		"check": runCheck, "inspect": runInspect, "play": runPlay, "swarm": runPlay,
 	}
+	command, ok := commands[args[0]]
+	if !ok {
+		return false, fmt.Errorf("unknown command %q; use check, inspect, play or swarm", args[0])
+	}
+	return command(ctx, newCommon(args[0], stdout, stderr), args[1:])
+}
+
+// common holds the flags and setup every command shares.
+type common struct {
+	name          string
+	fs            *flag.FlagSet
+	stdout        io.Writer
+	project       *string
+	godot         *string
+	asJSON        *bool
+	timeout       *time.Duration
+	importTimeout *time.Duration
+	importMode    *string
+}
+
+func newCommon(name string, stdout, stderr io.Writer) *common {
 	defaultGodot := os.Getenv("GODOT")
 	if defaultGodot == "" {
 		defaultGodot = "godot"
 	}
-	fs := flag.NewFlagSet("gdpilot "+command, flag.ContinueOnError)
+	fs := flag.NewFlagSet("gdpilot "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	project := fs.String("project", ".", "Godot project directory")
-	godot := fs.String("godot", defaultGodot, "Godot binary (or $GODOT)")
-	asJSON := fs.Bool("json", false, "print one JSON report on stdout")
-	timeout := fs.Duration("timeout", time.Minute, "wall-clock limit per run")
-	importTimeout := fs.Duration("import-timeout", 10*time.Minute, "wall-clock limit for the import")
-	importMode := fs.String("import", "auto", "refresh the import cache: auto, always or never")
-	seeds := fs.String("seeds", "", "override the scenario seed: 7 or 1..20")
-	repeat := fs.Int("repeat", 1, "run each seed this many times and compare state")
-	jobs := fs.Int("jobs", max(1, runtime.NumCPU()/2), "parallel Godot processes")
-	paths, err := parseInterleaved(fs, args[1:])
+	return &common{
+		name: name, fs: fs, stdout: stdout,
+		project:       fs.String("project", ".", "Godot project directory"),
+		godot:         fs.String("godot", defaultGodot, "Godot binary (or $GODOT)"),
+		asJSON:        fs.Bool("json", false, "print one JSON report on stdout"),
+		timeout:       fs.Duration("timeout", time.Minute, "wall-clock limit per Godot run"),
+		importTimeout: fs.Duration("import-timeout", 10*time.Minute, "wall-clock limit for the import"),
+		importMode:    fs.String("import", "auto", "refresh the import cache: auto, always or never"),
+	}
+}
+
+func (c *common) parse(args []string) ([]string, error) {
+	paths, err := parseInterleaved(c.fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if m := *c.importMode; m != "auto" && m != "always" && m != "never" {
+		return nil, fmt.Errorf("unknown --import %q; use auto, always or never", m)
+	}
+	return paths, nil
+}
+
+// engine opens the project with a fresh import. The caller closes it.
+func (c *common) engine(ctx context.Context) (*Engine, []string, error) {
+	e, err := newEngine(*c.godot, *c.project, *c.importTimeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	importErrors, err := e.Import(ctx, *c.importMode)
+	if err != nil {
+		e.Close()
+		return nil, nil, err
+	}
+	e.Timeout = *c.timeout
+	return e, importErrors, nil
+}
+
+func (c *common) writeJSON(value any) error {
+	enc := json.NewEncoder(c.stdout)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
+}
+
+func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
+	seeds := c.fs.String("seeds", "", "override the scenario seed: 7 or 1..20")
+	repeat := c.fs.Int("repeat", 1, "run each seed this many times and compare state")
+	jobs := c.fs.Int("jobs", max(1, runtime.NumCPU()/2), "parallel Godot processes")
+	paths, err := c.parse(args)
 	if err != nil {
 		return false, err
 	}
-	if len(paths) == 0 || (command == "play" && len(paths) != 1) {
-		return false, fmt.Errorf("%s needs a scenario file", command)
+	if len(paths) == 0 || (c.name == "play" && len(paths) != 1) {
+		return false, fmt.Errorf("%s needs a scenario file", c.name)
 	}
 	if *repeat < 1 || *jobs < 1 {
 		return false, errors.New("--repeat and --jobs must be at least 1")
-	}
-	if *importMode != "auto" && *importMode != "always" && *importMode != "never" {
-		return false, fmt.Errorf("unknown --import %q", *importMode)
 	}
 	seedList, err := parseSeeds(*seeds)
 	if err != nil {
@@ -90,9 +148,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 		if err != nil {
 			return false, err
 		}
-		if _, err := compileAll(s.AllowErrors); err != nil {
-			return false, fmt.Errorf("%s: %w", path, err)
-		}
 		if seedList == nil {
 			work = append(work, Job{path, s})
 		}
@@ -102,26 +157,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 			work = append(work, Job{path, &copied})
 		}
 	}
-
-	e, err := newEngine(*godot, *project, *importTimeout)
+	e, _, err := c.engine(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer e.Close()
-	if _, err := e.Import(ctx, *importMode); err != nil {
-		return false, err
-	}
-	e.Timeout = *timeout
 	rep, err := runAll(ctx, e, work, *repeat, *jobs)
 	if err != nil {
 		return false, err
 	}
-	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetEscapeHTML(false)
-		return rep.OK, enc.Encode(rep)
+	if *c.asJSON {
+		return rep.OK, c.writeJSON(rep)
 	}
-	printReport(stdout, rep)
+	printReport(c.stdout, rep)
 	return rep.OK, nil
 }
 
