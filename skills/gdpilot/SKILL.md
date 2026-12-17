@@ -141,7 +141,8 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 - A run ends as soon as every step is settled, so a generous `within` costs nothing when things work.
   Set `"ticks"` to run for an exact time.
 - `within` waits for something to become true. Prefer it to guessing an exact tick.
-- When a run fails, the `watch` values before the failure are printed. `--fail-fast` stops at the first
+- When a run fails, the `watch` values before the failure are printed, read every `watch_every`
+  ticks (10 by default). `--fail-fast` stops at the first
   failed step. `inspect` the same scenario with `--at` to look around at that moment.
 - `gdpilot play FILE --repeat 3` compares positions, velocities and script variables between
   identical runs, and names what differs.

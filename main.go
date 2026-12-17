@@ -214,9 +214,9 @@ func printTrace(w io.Writer, trace []Sample, failed int) {
 	}
 	every := "each tick"
 	if len(trace) > 1 && trace[1].Tick-trace[0].Tick > 1 {
-		every = fmt.Sprintf("every %d ticks, set by watch_every", trace[1].Tick-trace[0].Tick)
+		every = fmt.Sprintf("every %d ticks", trace[1].Tick-trace[0].Tick)
 	}
-	fmt.Fprintf(w, "      watched values that changed before the first failure, read %s (--json has all):\n", every)
+	fmt.Fprintf(w, "      watched values before the first failure, read %s (--json has all):\n", every)
 	for _, line := range lines[max(0, len(lines)-12):] {
 		fmt.Fprintln(w, line)
 	}
