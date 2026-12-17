@@ -94,12 +94,10 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 		if s, err = loadScenario(paths[0]); err != nil {
 			return false, err
 		}
-		// Only the inputs matter here: they set up the moment to look at.
-		s.Steps = slices.DeleteFunc(s.Steps, func(step Step) bool { return step.Expect != "" })
 		s.Watch = nil
 	}
 	if *at >= 0 {
-		s.Ticks = *at
+		s.Ticks, s.autoEnd = *at, false
 	}
 	e, _, err := c.engine(ctx)
 	if err != nil {

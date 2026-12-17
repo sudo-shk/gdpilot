@@ -43,7 +43,8 @@ type Engine struct {
 }
 
 type ExpectResult struct {
-	Index  int             `json:"index"`
+	Index  int             `json:"-"`
+	Step   string          `json:"step"`
 	OK     bool            `json:"ok"`
 	Tick   int             `json:"tick"`
 	Actual json.RawMessage `json:"actual,omitempty"`
@@ -86,12 +87,18 @@ type Result struct {
 	edit   json.RawMessage
 }
 
+// wireExpect carries the number the JSON report leaves out.
+type wireExpect struct {
+	ExpectResult
+	Index int `json:"index"`
+}
+
 type wireResult struct {
 	Protocol   int                        `json:"protocol"`
 	Status     string                     `json:"status"`
 	Ticks      int                        `json:"ticks"`
 	PhysicsTPS int                        `json:"physics_tps"`
-	Expects    []ExpectResult             `json:"expects"`
+	Expects    []wireExpect               `json:"expects"`
 	Errors     []EngineError              `json:"errors"`
 	Dropped    int                        `json:"errors_dropped"`
 	Trace      []Sample                   `json:"trace"`
@@ -251,8 +258,10 @@ type RunOptions struct {
 	Edit    *SceneRequest   `json:"edit,omitempty"`
 	Input   *InputRequest   `json:"input,omitempty"`
 	// FailFast ends the run at the first failed step.
-	FailFast bool     `json:"fail_fast"`
-	Check    []string `json:"check,omitempty"` // load these files instead of playing
+	FailFast bool `json:"fail_fast"`
+	// AutoEnd ends the run when every step is settled; Run sets it.
+	AutoEnd bool     `json:"auto_end"`
+	Check   []string `json:"check,omitempty"` // load these files instead of playing
 }
 
 // Run plays one scenario in its own process with its own user:// directory.
@@ -262,6 +271,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
+	opts.AutoEnd = s.autoEnd
 	input := struct {
 		*Scenario
 		RunOptions
@@ -311,15 +321,18 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		}
 	}
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
-	res.OK = wire.Status == "completed" && wire.Dropped == 0
+	res.OK = (wire.Status == "completed" || wire.Status == "quit_as_expected") && wire.Dropped == 0
 	if runErr != nil {
 		// The scenario finished but the process did not exit cleanly.
 		res.OK, res.Status = false, "bad_exit: "+runErr.Error()
 	}
-	for _, x := range wire.Expects {
-		// Index counts the steps in the file; inspect drops some of them.
-		if i := slices.IndexFunc(s.Steps, func(step Step) bool { return step.Index == x.Index }); i >= 0 {
-			x.Check = s.Steps[i].describe()
+	for _, wired := range wire.Expects {
+		x := wired.ExpectResult
+		x.Index = wired.Index
+		step := s.all[x.Index]
+		x.Step, x.Check = step.path, step.describe()
+		if n := len(step.Then); n > 0 && !x.OK {
+			x.Check += fmt.Sprintf(", so its %d then steps did not run", n)
 		}
 		res.OK = res.OK && x.OK
 		res.Expects = append(res.Expects, x)
@@ -349,10 +362,17 @@ func (s Step) describe() string {
 	if len(s.Value) > 0 {
 		text += " " + string(s.Value)
 	}
-	if s.Within > 0 {
-		return fmt.Sprintf("%s (ticks %d-%d)", text, s.At, s.At+s.Within)
+	if s.Quit {
+		text = "the game quits"
 	}
-	return fmt.Sprintf("%s (tick %d)", text, s.At)
+	after := ""
+	if strings.Contains(s.path, ".then") {
+		after = " after the step before it"
+	}
+	if s.Within > 0 {
+		return fmt.Sprintf("%s (ticks %d-%d%s)", text, s.At, s.At+s.Within, after)
+	}
+	return fmt.Sprintf("%s (tick %d%s)", text, s.At, after)
 }
 
 func compileAll(patterns []string) ([]*regexp.Regexp, error) {

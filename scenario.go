@@ -23,6 +23,9 @@ type Scenario struct {
 	HashEvery   int      `json:"hash_every"`
 	AllowErrors []string `json:"allow_errors,omitempty"`
 	IgnoreState []string `json:"ignore_state,omitempty"`
+
+	autoEnd bool    // no ticks given: stop when every step is settled
+	all     []*Step // every step, nested ones included, by Index
 }
 
 // Step is one input or one expectation; exactly one of the kinds is set.
@@ -36,10 +39,15 @@ type Step struct {
 	For     int             `json:"for,omitempty"`
 	Expect  string          `json:"expect,omitempty"`
 	When    string          `json:"when,omitempty"`
+	Quit    bool            `json:"expect_quit,omitempty"`
 	Op      string          `json:"op,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Within  int             `json:"within,omitempty"`
-	Index   int             `json:"index"`
+	// Then runs once an expect or when comes true, with At counted from there.
+	Then  []Step `json:"then,omitempty"`
+	Index int    `json:"index"`
+
+	path string // where the step is in the file, like steps[2].then[0]
 }
 
 func loadScenario(path string) (*Scenario, error) {
@@ -67,18 +75,10 @@ func parseScenario(data []byte) (*Scenario, error) {
 	if s.Ticks < 0 || s.HashEvery < 0 || s.WatchEvery < 0 {
 		return nil, errors.New("ticks, hash_every and watch_every must not be negative")
 	}
-	end := 0
-	for i := range s.Steps {
-		step := &s.Steps[i]
-		step.Index = i
-		if step.When != "" && step.Within == 0 && s.Ticks > 0 {
-			step.Within = s.Ticks - step.At - step.holds()
-		}
-		last, err := step.validate()
-		if err != nil {
-			return nil, fmt.Errorf("steps[%d]: %w", i, err)
-		}
-		end = max(end, last)
+	s.autoEnd = s.Ticks == 0
+	end, err := s.prepare(s.Steps, "steps", s.Ticks)
+	if err != nil {
+		return nil, err
 	}
 	if s.Ticks == 0 {
 		s.Ticks = max(end, 1)
@@ -95,6 +95,31 @@ func parseScenario(data []byte) (*Scenario, error) {
 		s.WatchEvery = 10
 	}
 	return &s, nil
+}
+
+// prepare validates steps and everything nested in them, numbers them, and
+// returns the last tick they could need. limit is the scenario's ticks, if known.
+func (s *Scenario) prepare(steps []Step, name string, limit int) (int, error) {
+	end := 0
+	for i := range steps {
+		step := &steps[i]
+		step.path = fmt.Sprintf("%s[%d]", name, i)
+		step.Index = len(s.all)
+		s.all = append(s.all, step)
+		after, err := s.prepare(step.Then, step.path+".then", 0)
+		if err != nil {
+			return 0, err
+		}
+		if step.When != "" && step.Within == 0 && limit > 0 {
+			step.Within = limit - step.At - max(step.holds(), after)
+		}
+		last, err := step.validate()
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", step.path, err)
+		}
+		end = max(end, last, step.At+step.Within+after)
+	}
+	return end, nil
 }
 
 // holds is how many ticks an input stays down.
@@ -141,16 +166,25 @@ func (s *Step) validateTest(target string) error {
 // validate checks one step, fills defaults and returns the last tick it needs.
 func (s *Step) validate() (int, error) {
 	kinds := 0
-	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != ""} {
+	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != "", s.Quit} {
 		if set {
 			kinds++
 		}
 	}
 	if kinds != 1 {
-		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect")
+		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect, expect_quit")
 	}
 	if s.At < 0 || s.For < 0 || s.Within < 0 {
 		return 0, errors.New("at, for and within must not be negative")
+	}
+	if len(s.Then) > 0 && (s.Expect == "" && s.When == "" || s.Quit) {
+		return 0, errors.New("then belongs on an expect or a when")
+	}
+	if s.Quit {
+		if s.For != 0 || s.When != "" || s.Op != "" || len(s.Value) > 0 {
+			return 0, errors.New("expect_quit takes only at and within")
+		}
+		return s.At + s.Within, nil
 	}
 	if s.Expect != "" {
 		if s.For != 0 {

@@ -48,6 +48,7 @@ var frames := 0
 var total := 0
 var events: Dictionary = {}      # tick -> Array of input Callables
 var expects: Array[Dictionary] = []
+var follow_ups: Array[Dictionary] = []  # `then` steps of what just came true
 var waiting: Array[Dictionary] = []  # inputs with a `when` that has not come true
 var expect_results: Array[Dictionary] = []
 var trace: Array[Dictionary] = []
@@ -119,7 +120,7 @@ func _schedule(step: Dictionary) -> void:
 	var hold := int(step.get("for", 2))
 	if step.has("when"):
 		waiting.append(step)
-	elif step.has("expect"):
+	elif step.has("expect") or step.has("expect_quit"):
 		expects.append(step)
 	elif step.has("press"):
 		_on(at, _action.bind(step.press, true))
@@ -222,8 +223,15 @@ func _physics_process(_delta: float) -> bool:
 	if written:
 		return true
 	errors.tick = tick
-	_check_expects()
-	_fire_waiting()
+	# A step that comes true can start others that are due at once.
+	while true:
+		_check_expects()
+		_fire_waiting()
+		if follow_ups.is_empty():
+			break
+		for step in follow_ups:
+			_schedule(step)
+		follow_ups.clear()
 	if scenario.fail_fast and expect_results.any(func(r: Dictionary) -> bool: return not r.ok):
 		_finish("stopped_at_failure")
 		return true
@@ -234,13 +242,14 @@ func _physics_process(_delta: float) -> bool:
 	var every := int(scenario.get("watch_every", 10))
 	if scenario.has("watch") and tick % every == 0:
 		_sample()
-	if tick >= total:
+	if tick >= total or (scenario.auto_end and expects.is_empty() and waiting.is_empty() and events.is_empty()):
 		if scenario.has("inspect"):
 			inspection = _inspect(scenario.inspect)
 		_finish("completed")
 		return true
 	for what: Callable in events.get(tick, []):
 		what.call()
+	events.erase(tick)
 	tick += 1
 	return false
 
@@ -254,8 +263,15 @@ func _process(_delta: float) -> bool:
 
 
 func _finalize() -> void:
-	if not written:
-		_finish(status)
+	if written:
+		return
+	for step in expects:
+		if step.has("expect_quit") and tick >= int(step.at):
+			expects.erase(step)
+			_settle(step, true, [false, ""])
+			_finish("quit_as_expected")
+			return
+	_finish(status)
 
 
 func _node(path: String) -> Node:
@@ -285,8 +301,9 @@ func _check_expects() -> void:
 		if tick < at:
 			open.append(step)
 			continue
-		var found := _read(step.expect)
-		var ok := _is_met(found, step)
+		# Quitting ends the run, so being here means it has not happened.
+		var found := [false, "the game did not quit"] if step.has("expect_quit") else _read(step.expect)
+		var ok: bool = not step.has("expect_quit") and _is_met(found, step)
 		if not ok and tick < at + int(step.get("within", 0)):
 			open.append(step)
 			continue
@@ -307,6 +324,11 @@ func _settle(step: Dictionary, ok: bool, found: Array) -> void:
 	elif not ok:
 		result.reason = found[1]
 	expect_results.append(result)
+	if ok:
+		for next: Dictionary in step.get("then", []):
+			var due := next.duplicate()
+			due.at = tick + int(next.at)
+			follow_ups.append(due)
 
 
 ## Runs before this tick's inputs are sent, so a condition acts at once.

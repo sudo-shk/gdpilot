@@ -135,7 +135,8 @@ Scripts in the scene run `_init` and property setters while it is edited, which 
 }
 ```
 
-Times are physics ticks from 0. `scene` defaults to the main scene and `ticks` to the last step.
+Times are physics ticks from 0. `scene` defaults to the main scene. Without `ticks`, a
+run ends when every step is settled.
 
 | Step | Meaning |
 |---|---|
@@ -145,6 +146,8 @@ Times are physics ticks from 0. `scene` defaults to the main scene and `ticks` t
 | `click` | `[x, y]`, a Control path, or `text:LABEL` for a visible control |
 | `when` | Added to any input above, with `op`, `value` and `within`: waits for the condition, and fails if it never comes true |
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |
+| `then` | Added to an `expect` or `when`: steps that start once it comes true, with `at` counted from that tick |
+| `expect_quit` | `true`: the game must quit, `within` that many ticks |
 
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
 Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`).

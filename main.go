@@ -296,7 +296,7 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			if len(x.Actual) > 0 {
 				detail = "got " + string(x.Actual)
 			}
-			fmt.Fprintf(w, "      steps[%d]: %s: %s\n", x.Index, x.Check, detail)
+			fmt.Fprintf(w, "      %s: %s: %s\n", x.Step, x.Check, detail)
 		}
 		for _, x := range r.Errors {
 			fmt.Fprintf(w, "      %s at tick %d: %s%s\n", x.Kind, x.Tick, x.Message, at(x.At))

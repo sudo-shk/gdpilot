@@ -111,7 +111,10 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
     {"at": 61, "expect": "Player:position:y", "op": "<", "value": 200, "within": 100},
     {"at": 120, "release": "move_right"},
     {"at": 120, "expect": "/root/Game:score", "op": ">=", "value": 1, "within": 60},
-    {"at": 180, "expect": "Coin1", "op": "missing"}
+    {"at": 180, "expect": "/root/GameOver", "op": "exists", "within": 600, "then": [
+      {"at": 5, "click": "text:Restart"},
+      {"at": 10, "expect": "/root/Game:score", "op": "==", "value": 0, "within": 30}
+    ]}
   ]
 }
 ```
@@ -125,7 +128,11 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
   position, instead of working out ticks. If it never comes true, the run fails.
 - Paths start below the current scene's root. The root itself is `.`, so its score is `.:score`.
   `/root/Name` reaches autoloads.
-- A run lasts until the last tick any step could need, even if everything came true earlier.
+- `then` holds steps that start once an `expect` or `when` comes true, with `at` counted from that
+  moment. Use it whenever the order of events matters. It can be nested.
+- `{"at": 5, "click": "text:Quit"}, {"at": 5, "expect_quit": true, "within": 30}` checks that the game quits.
+- A run ends as soon as every step is settled, so a generous `within` costs nothing when things work.
+  Set `"ticks"` to run for an exact time.
 - `within` waits for something to become true. Prefer it to guessing an exact tick.
 - When a run fails, the `watch` values before the failure are printed. `--fail-fast` stops at the first
   failed step. `inspect` the same scenario with `--at` to look around at that moment.

@@ -70,7 +70,7 @@ func TestInputWaitsForCondition(t *testing.T) {
 	]}`)
 	var rep Report
 	cli(t, dir, true, &rep, "play", path)
-	if x := rep.Results[0].Expects[0]; x.Index != 1 || x.Tick < 15 || x.Tick > 30 {
+	if x := rep.Results[0].Expects[0]; x.Step != "steps[1]" || x.Tick < 15 || x.Tick > 30 {
 		t.Errorf("fired at %+v", x)
 	}
 	// A condition that never comes true is a failure, not a skipped input.
