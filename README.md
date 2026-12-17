@@ -4,6 +4,21 @@ Lets coding agents and CI build and test Godot games without opening the editor.
 It runs the real game without a window, faster than real time, many copies at once.
 No addon is needed: the in-game runner is injected with `--script`.
 
+```mermaid
+flowchart LR
+    agent(["Agent or CI"])
+    build["<b>Build</b><br/>api<br/>scene<br/>input"]
+    check["<b>Check</b><br/>check<br/>inspect"]
+    play["<b>Playtest</b><br/>play<br/>swarm"]
+    done(["It works"])
+
+    agent --> build --> check --> play -->|pass| done
+    check -->|"errors, with file and line"| agent
+    play -->|"what failed, and when"| agent
+```
+
+Every step uses the Godot you have installed. Playtests send real clicks, keys and gamepad input to your game.
+
 > **Early prototype.** Commands and JSON output may still change. Needs Godot 4.5 or newer.
 > Tested on Linux only. macOS and Windows builds exist but have never been run; reports are welcome.
 
