@@ -4,6 +4,8 @@ Lets coding agents and CI build and test Godot games without opening the editor.
 It runs the real game without a window, faster than real time, many copies at once.
 No addon is needed: the in-game runner is injected with `--script`.
 
+![gdpilot finds a script error, then a playtest finds a jump that is too weak; after both fixes, 100 of 100 playtests pass](demo/demo.gif)
+
 ```mermaid
 flowchart LR
     agent(["Agent or CI"])

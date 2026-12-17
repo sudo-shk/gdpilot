@@ -17,6 +17,7 @@ mise exec -- go test -count=1 .      # needs godot on PATH, about a minute
 - `runner.gd`: runs inside the game as its main loop. Go passes it JSON and reads JSON back; change `protocolVersion` and `PROTOCOL` together.
 - `scene_edit.gd`: scene reading and editing. `input_map.gd`: key bindings. `docs.gd`: exports Godot's documentation.
 - `testdata/platformer`: the game the tests play. `testdata/bad`: scenarios that must fail.
+- `demo/`: the recording in the README. `vhs demo/demo.tape` makes it again; do that when the output it shows changes.
 
 ## Rules
 

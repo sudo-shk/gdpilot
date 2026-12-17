@@ -1,0 +1,7 @@
+{
+  "watch": ["Player:position:y"],
+  "steps": [
+    {"at": 20, "tap": "jump"},
+    {"at": 20, "expect": "Player:position:y", "op": "<", "value": 200, "within": 60}
+  ]
+}

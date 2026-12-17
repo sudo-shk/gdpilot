@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"at": 10, "press": "right"},
+    {"at": 10, "expect": ".:score", "op": "==", "value": 1, "within": 120}
+  ]
+}
