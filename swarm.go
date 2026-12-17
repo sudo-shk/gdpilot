@@ -43,6 +43,11 @@ type Report struct {
 	Results []*Result `json:"results"`
 }
 
+// repeatDelay is the extra startup pause, in microseconds, each repeat gets.
+// Processes started together run in lockstep and can read the same clock value,
+// which would hide state that depends on real time.
+const repeatDelay = 7013
+
 func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int) (*Report, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -54,7 +59,7 @@ func runAll(ctx context.Context, e *Engine, jobs []Job, repeat, workers int) (*R
 		wg.Go(func() {
 			for i := range next {
 				job := jobs[i/repeat]
-				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1})
+				res, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Hash: repeat > 1, Delay: i % repeat * repeatDelay})
 				if err != nil {
 					cancel(err)
 					continue
@@ -119,7 +124,7 @@ func findDrift(ctx context.Context, e *Engine, job Job, runs []*Result) (*Drift,
 	if err != nil {
 		return nil, err
 	}
-	b, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Dump: true, DumpAt: d.Tick})
+	b, err := e.Run(ctx, job.Name, job.Scenario, RunOptions{Dump: true, DumpAt: d.Tick, Delay: repeatDelay})
 	if err != nil {
 		return nil, err
 	}

@@ -64,6 +64,7 @@ func _init() -> void:
 	OS.add_logger(errors)
 	scenario = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("GDPILOT_SCENARIO")))
 	total = int(scenario.ticks)
+	OS.delay_usec(int(scenario.get("delay_usec", 0)))
 	# Seeded before autoloads are created, so their _ready is covered too.
 	seed(int(scenario.seed))
 

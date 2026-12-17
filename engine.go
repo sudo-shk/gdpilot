@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -227,6 +228,7 @@ type RunOptions struct {
 	Hash    bool            `json:"hash"`              // record state checkpoints; slow for large games
 	DumpAt  int             `json:"dump_at,omitempty"` // capture full state at this tick, if Dump
 	Dump    bool            `json:"dump"`
+	Delay   int             `json:"delay_usec,omitempty"` // see repeatDelay
 	Inspect *InspectRequest `json:"inspect,omitempty"`
 	Check   []string        `json:"check,omitempty"` // load these files instead of playing
 }
@@ -348,6 +350,15 @@ func tail(text string, n int) string {
 
 // isolatedEnv points user://, config and caches at dir.
 func isolatedEnv(dir string) []string {
+	switch runtime.GOOS {
+	case "windows":
+		return []string{
+			"APPDATA=" + filepath.Join(dir, "data"),
+			"LOCALAPPDATA=" + filepath.Join(dir, "cache"),
+		}
+	case "darwin":
+		return []string{"HOME=" + dir}
+	}
 	return []string{
 		"XDG_DATA_HOME=" + filepath.Join(dir, "data"),
 		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"),
