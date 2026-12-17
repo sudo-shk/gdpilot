@@ -74,10 +74,14 @@ func startXvfb(bin string) (*display, error) {
 }
 
 // Windows float at the size the game asks for, on an output big enough for any.
+// Godot talks X11 to sway's Xwayland, because its own Wayland support hangs
+// now and then before 4.6. %s is where sway writes Xwayland's display.
 const swayConfig = `default_border none
 default_floating_border none
 for_window [all] floating enable
 output HEADLESS-1 resolution 3840x2160
+xwayland force
+exec echo "$DISPLAY" > %s
 `
 
 func startSway(bin, tmp string) (*display, error) {
@@ -86,7 +90,8 @@ func startSway(bin, tmp string) (*display, error) {
 		return nil, err
 	}
 	config := filepath.Join(dir, "config")
-	if err := os.WriteFile(config, []byte(swayConfig), 0o600); err != nil {
+	found := filepath.Join(dir, "display")
+	if err := os.WriteFile(config, []byte(fmt.Sprintf(swayConfig, found)), 0o600); err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(bin, "-c", config)
@@ -97,11 +102,10 @@ func startSway(bin, tmp string) (*display, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	d := &display{driver: "wayland", cmd: cmd, dir: dir}
+	d := &display{driver: "x11", cmd: cmd, dir: dir}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		sockets, _ := filepath.Glob(filepath.Join(dir, "wayland-[0-9]"))
-		if len(sockets) > 0 {
-			d.env = []string{"WAYLAND_DISPLAY=" + sockets[0], "DISPLAY=", "XDG_SESSION_TYPE=wayland"}
+		if name, _ := os.ReadFile(found); strings.HasPrefix(string(name), ":") {
+			d.env = []string{"DISPLAY=" + strings.TrimSpace(string(name)), "WAYLAND_DISPLAY=", "XDG_SESSION_TYPE=x11"}
 			return d, nil
 		}
 		if cmd.ProcessState != nil {
