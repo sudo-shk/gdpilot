@@ -190,26 +190,35 @@ func projectFiles(root string, addons bool) ([]string, error) {
 	return out, err
 }
 
-// resPaths accepts res:// paths, project-relative paths and absolute paths.
+// resPaths accepts existing files as res://, project-relative or absolute paths.
 func resPaths(root string, paths []string) ([]string, error) {
 	var out []string
 	for _, p := range paths {
-		rel, isRes := strings.CutPrefix(p, "res://")
-		if !isRes && filepath.IsAbs(p) {
-			var err error
-			if rel, err = filepath.Rel(root, p); err != nil {
-				return nil, err
-			}
+		res, err := resPath(root, p)
+		if err != nil {
+			return nil, err
 		}
-		if !filepath.IsLocal(rel) {
-			return nil, fmt.Errorf("%s is outside the project", p)
-		}
-		if _, err := os.Stat(filepath.Join(root, rel)); err != nil {
+		if _, err := os.Stat(filepath.Join(root, strings.TrimPrefix(res, "res://"))); err != nil {
 			return nil, fmt.Errorf("%s: no such file in the project", p)
 		}
-		out = append(out, "res://"+filepath.ToSlash(filepath.Clean(rel)))
+		out = append(out, res)
 	}
 	return out, nil
+}
+
+// resPath is resPaths for one file that need not exist yet.
+func resPath(root, p string) (string, error) {
+	rel, isRes := strings.CutPrefix(p, "res://")
+	if !isRes && filepath.IsAbs(p) {
+		var err error
+		if rel, err = filepath.Rel(root, p); err != nil {
+			return "", err
+		}
+	}
+	if !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s is outside the project", p)
+	}
+	return "res://" + filepath.ToSlash(filepath.Clean(rel)), nil
 }
 
 type stringList []string

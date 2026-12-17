@@ -22,6 +22,8 @@ const usage = `gdpilot: build and test Godot games without opening the editor
 
   gdpilot check   [FILE...]              [flags]   find broken scripts, scenes and resources
   gdpilot inspect [SCENARIO.json]        [flags]   show what is in the running game
+  gdpilot scene   FILE.tscn              [flags]   show or edit a scene
+  gdpilot api     NAME                   [flags]   look up the installed Godot's documentation
   gdpilot play    SCENARIO.json          [flags]   run one scripted playtest
   gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
 
@@ -59,10 +61,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 	}
 	commands := map[string]func(context.Context, *common, []string) (bool, error){
 		"check": runCheck, "inspect": runInspect, "play": runPlay, "swarm": runPlay,
+		"scene": runScene, "api": runAPI,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
-		return false, fmt.Errorf("unknown command %q; use check, inspect, play or swarm", args[0])
+		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, play or swarm", args[0])
 	}
 	return command(ctx, newCommon(args[0], stdout, stderr), args[1:])
 }

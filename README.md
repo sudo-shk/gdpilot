@@ -22,6 +22,8 @@ go install github.com/sudo-shk/gdpilot@latest
 ```bash
 gdpilot check                                   # what is broken?
 gdpilot inspect                                 # what is on screen, and what can I click?
+gdpilot api CharacterBody2D.move_and_slide      # how does this Godot version do it?
+gdpilot scene main.tscn                         # show a scene, or change it with --edit
 gdpilot play  jump.json --project path/to/game
 gdpilot play  jump.json --repeat 3              # same seed, compare state
 gdpilot swarm scenarios/ --seeds 1..20 --json   # everything, in parallel
@@ -52,6 +54,59 @@ gdpilot inspect --node Player                   # variables, methods, signals, c
 ```
 
 `--find` matches a node's name, script file, group or class, including parent classes.
+
+### api
+
+Looks up the documentation of the Godot you have installed, offline. The first use of each version
+takes a few seconds.
+
+```bash
+gdpilot api Timer                               # a class
+gdpilot api Sprite2D.position                   # a member, including inherited ones
+gdpilot api lerp                                # a global function, or a member of any class
+gdpilot api --search camera shake
+```
+
+### scene
+
+Shows a scene file, or edits it through Godot instead of by hand.
+
+```bash
+gdpilot scene level.tscn
+gdpilot scene level.tscn --edit edits.json      # or - for stdin, or the JSON itself
+gdpilot scene new.tscn --new Node2D --edit '[{"add": "Player", "scene": "res://player.tscn"}]'
+```
+
+```json
+[
+  {"add": "Coin", "type": "Area2D", "parent": "Items", "values": {"position": [40, 80]}, "groups": ["coins"]},
+  {"add": "Shape", "type": "CollisionShape2D", "parent": "Items/Coin",
+   "values": {"shape": {"new": "CircleShape2D", "radius": 8}}},
+  {"set": "Items/Coin", "values": {"script": "res://coin.gd", "value": 5}},
+  {"connect": "Items/Coin:body_entered", "to": "Items/Coin", "method": "_on_body_entered"}
+]
+```
+
+| Step | Fields |
+|---|---|
+| `add` | `type` (an engine class or `class_name`) or `scene`; optional `parent`, `index`, `values`, `groups` |
+| `set` | `values`, `groups` (replaces the node's groups) |
+| `rename` | `to` |
+| `move` | `parent`, `index` |
+| `remove` | |
+| `connect`, `disconnect` | `Node:signal`, with `to` and `method` |
+
+Vectors are lists, colors are `"#rrggbb"` or names, enums can be names, resources are `res://` paths
+or `{"new": "Type", ...}`, and `"shape:radius"` reaches inside a property. Anything else can be
+written as Godot text: `{"var": "Transform2D(...)"}`.
+
+- Edits are all or nothing: one mistake and the file is left alone.
+- Renames and moves update node paths, signals and exported nodes. Animation tracks are not
+  rewritten; you get a warning for each one that breaks.
+- It refuses to save if loading the scene would change something you did not ask for.
+- If the scene is open in the editor, the editor will offer to reload it.
+
+Scripts in the scene run `_init` and property setters while it is edited, which the editor avoids.
 
 ## Scenario
 

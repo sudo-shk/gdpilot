@@ -20,6 +20,9 @@ import (
 //go:embed runner.gd
 var runnerSource []byte
 
+//go:embed scene_edit.gd
+var sceneEditSource []byte
+
 const protocolVersion = 1
 
 // Engine runs scenarios against one Godot project.
@@ -30,6 +33,7 @@ type Engine struct {
 	tps     int
 
 	hasMainScene bool
+	ownsProject  bool // the project is a throwaway made by newToolEngine
 	runner       string
 	tmp          string
 }
@@ -74,6 +78,7 @@ type Result struct {
 	hashes []string
 	dump   map[string]json.RawMessage
 	view   json.RawMessage
+	edit   json.RawMessage
 }
 
 type wireResult struct {
@@ -88,6 +93,7 @@ type wireResult struct {
 	Hashes     []string                   `json:"hashes"`
 	Dump       map[string]json.RawMessage `json:"dump"`
 	Inspect    json.RawMessage            `json:"inspect"`
+	Edit       json.RawMessage            `json:"edit"`
 }
 
 var tpsPattern = regexp.MustCompile(`(?m)^common/physics_ticks_per_second=(\d+)`)
@@ -116,14 +122,21 @@ func newEngine(godot, project string, timeout time.Duration) (*Engine, error) {
 		return nil, err
 	}
 	e.runner = filepath.Join(e.tmp, "runner.gd")
-	if err := os.WriteFile(e.runner, runnerSource, 0o644); err != nil {
-		e.Close()
-		return nil, err
+	for name, source := range map[string][]byte{"runner.gd": runnerSource, "scene_edit.gd": sceneEditSource} {
+		if err := os.WriteFile(filepath.Join(e.tmp, name), source, 0o644); err != nil {
+			e.Close()
+			return nil, err
+		}
 	}
 	return e, nil
 }
 
-func (e *Engine) Close() { os.RemoveAll(e.tmp) }
+func (e *Engine) Close() {
+	os.RemoveAll(e.tmp)
+	if e.ownsProject {
+		os.RemoveAll(e.Project)
+	}
+}
 
 // exec runs Godot and returns its combined output.
 func (e *Engine) exec(ctx context.Context, env []string, args ...string) (string, error) {
@@ -230,6 +243,7 @@ type RunOptions struct {
 	Dump    bool            `json:"dump"`
 	Delay   int             `json:"delay_usec,omitempty"` // see repeatDelay
 	Inspect *InspectRequest `json:"inspect,omitempty"`
+	Edit    *SceneRequest   `json:"edit,omitempty"`
 	Check   []string        `json:"check,omitempty"` // load these files instead of playing
 }
 
@@ -282,7 +296,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	}
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
-	res.view = wire.Inspect
+	res.view, res.edit = wire.Inspect, wire.Edit
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
 	res.OK = wire.Status == "completed" && wire.Dropped == 0
 	if runErr != nil {

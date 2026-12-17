@@ -53,6 +53,7 @@ var trace: Array[Dictionary] = []
 var hashes: Array[String] = []
 var dump: Dictionary = {}
 var inspection: Dictionary = {}
+var edited: Dictionary = {}
 var property_cache: Dictionary = {}
 var hashing := false
 var seen: Dictionary = {}
@@ -71,6 +72,14 @@ func _init() -> void:
 
 func _initialize() -> void:
 	root.tree_entered.connect(_resize_window, CONNECT_ONE_SHOT)
+	if scenario.has("edit"):
+		var editor: RefCounted = load(get_script().resource_path.get_base_dir().path_join("scene_edit.gd")).new()
+		editor.errors = errors
+		editor.plain = _plain
+		edited = editor.run(scenario.edit)
+		_finish("completed")
+		quit()
+		return
 	if scenario.has("check"):
 		_check_files(scenario.check)
 		_finish("completed")
@@ -544,7 +553,8 @@ func _detail(node: Node) -> Dictionary:
 			variables[name] = _plain(node.get(name))
 		elif property.usage & PROPERTY_USAGE_STORAGE and name != "script":
 			var value: Variant = node.get(name)
-			if value != ClassDB.class_get_property_default_value(node.get_class(), name):
+			var normal: Variant = ClassDB.class_get_property_default_value(node.get_class(), name)
+			if typeof(value) != typeof(normal) or value != normal:
 				changed[name] = _plain(value)
 	out.variables = variables
 	out.changed_properties = changed
@@ -607,6 +617,7 @@ func _finish(how: String) -> void:
 		"hashes": hashes,
 		"dump": dump,
 		"inspect": inspection,
+		"edit": edited,
 	}
 	errors.lock.unlock()
 	var file := FileAccess.open(OS.get_environment("GDPILOT_RESULT"), FileAccess.WRITE)
