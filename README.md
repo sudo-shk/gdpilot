@@ -55,6 +55,7 @@ gdpilot input jump Space W pad:a                # bind keys, mouse or gamepad; a
 gdpilot play  jump.json --project path/to/game
 gdpilot play  jump.json --repeat 3              # same seed, compare state
 gdpilot play  jump.json --fail-fast             # stop at the first failed step
+gdpilot play  tests/                            # every scenario in a folder, with its own seed
 gdpilot swarm scenarios/ --seeds 1..20 --json   # everything, in parallel
 ```
 

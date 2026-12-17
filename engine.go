@@ -317,7 +317,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	res.view, res.edit = wire.Inspect, wire.Edit
 	for _, path := range s.Watch {
 		if !slices.ContainsFunc(wire.Trace, func(x Sample) bool { v, ok := x.Values[path]; return ok && string(v) != "null" }) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("watched %q was never found; paths start below the scene's root, which is \".\", like .:score", path))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("watched %q was never found: either the game never reached that scene, or the path is wrong (the scene's root is \".\", so .:score)", path))
 		}
 	}
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
@@ -360,14 +360,18 @@ func (s Step) describe() string {
 		text = s.input() + " when " + text
 	}
 	if len(s.Value) > 0 {
-		text += " " + string(s.Value)
+		var value bytes.Buffer
+		if json.Compact(&value, s.Value) != nil {
+			value.Write(s.Value)
+		}
+		text += " " + value.String()
 	}
 	if s.Quit {
 		text = "the game quits"
 	}
 	after := ""
-	if strings.Contains(s.path, ".then") {
-		after = " after the step before it"
+	if i := strings.LastIndex(s.path, ".then"); i >= 0 {
+		after = " after " + s.path[:i] + " came true"
 	}
 	if s.Within > 0 {
 		return fmt.Sprintf("%s (ticks %d-%d%s)", text, s.At, s.At+s.Within, after)

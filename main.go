@@ -146,8 +146,8 @@ func runPlay(ctx context.Context, c *common, args []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if len(paths) == 0 || (c.name == "play" && len(paths) != 1) {
-		return false, fmt.Errorf("%s needs a scenario file", c.name)
+	if len(paths) == 0 {
+		return false, fmt.Errorf("%s needs a scenario file or folder", c.name)
 	}
 	if *repeat < 1 || *jobs < 1 {
 		return false, errors.New("--repeat and --jobs must be at least 1")
@@ -212,7 +212,11 @@ func printTrace(w io.Writer, trace []Sample, failed int) {
 	if len(lines) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "      changes in watched values before the first failure (--json has all):")
+	every := "each tick"
+	if len(trace) > 1 && trace[1].Tick-trace[0].Tick > 1 {
+		every = fmt.Sprintf("every %d ticks, set by watch_every", trace[1].Tick-trace[0].Tick)
+	}
+	fmt.Fprintf(w, "      watched values that changed before the first failure, read %s (--json has all):\n", every)
 	for _, line := range lines[max(0, len(lines)-12):] {
 		fmt.Fprintln(w, line)
 	}
@@ -278,10 +282,10 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			word = "FAIL"
 		}
 		fmt.Fprintf(w, "%s  %s  seed %d  %d ticks in %dms  %s\n", word, r.Scenario, r.Seed, r.Ticks, r.WallMS, r.Status)
-		for _, text := range r.Warnings {
-			fmt.Fprintf(w, "      warning: %s\n", text)
-		}
 		if r.OK {
+			for _, text := range r.Warnings {
+				fmt.Fprintf(w, "      warning: %s\n", text)
+			}
 			continue
 		}
 		failed := -1
@@ -296,10 +300,13 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			if len(x.Actual) > 0 {
 				detail = "got " + string(x.Actual)
 			}
-			fmt.Fprintf(w, "      %s: %s: %s\n", x.Step, x.Check, detail)
+			fmt.Fprintf(w, "      %s at tick %d: %s: %s\n", x.Step, x.Tick, x.Check, detail)
 		}
 		for _, x := range r.Errors {
 			fmt.Fprintf(w, "      %s at tick %d: %s%s\n", x.Kind, x.Tick, x.Message, at(x.At))
+		}
+		for _, text := range r.Warnings {
+			fmt.Fprintf(w, "      warning: %s\n", text)
 		}
 		printTrace(w, r.Trace, failed)
 		if len(r.Expects) == 0 && len(r.Errors) == 0 && r.LogTail != "" {

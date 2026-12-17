@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,7 +90,7 @@ func TestInputWaitsForCondition(t *testing.T) {
 	}
 	var out strings.Builder
 	printReport(&out, &rep, false)
-	contains(t, out.String(), "steps[0]: tap jump when Player:position:x > 9999", "tick 0  Player:position:x = 50")
+	contains(t, out.String(), "steps[0] at tick 25: tap jump when Player:position:x > 9999", "tick 0  Player:position:x = 50")
 }
 
 func TestWhenNeedsALimit(t *testing.T) {
@@ -209,5 +210,25 @@ func TestSetInputLeavesTheRestAlone(t *testing.T) {
 	}
 	if got, _, _ := setInput("config_version=5\n", "a", "1"); got != "config_version=5\n\n[input]\n\na=1\n" {
 		t.Errorf("new section: %q", got)
+	}
+}
+
+func TestChangedUIActionsAreListed(t *testing.T) {
+	dir := project(t, nil)
+	var listed struct{ Actions map[string][]string }
+	cli(t, dir, true, &listed, "input")
+	if _, ok := listed.Actions["ui_accept"]; ok {
+		t.Fatalf("Godot's own actions should not be listed: %v", listed.Actions)
+	}
+	var any map[string]json.RawMessage
+	cli(t, dir, true, &any, "input", "ui_accept", "Enter", "Kp Enter", "pad:a")
+	cli(t, dir, true, &listed, "input")
+	if got := strings.Join(listed.Actions["ui_accept"], " "); got != "Enter Kp Enter pad:a" {
+		t.Errorf("ui_accept: %q", got)
+	}
+	var rep InspectReport
+	cli(t, dir, true, &rep, "inspect")
+	if !slices.Contains(rep.View.Actions, "ui_accept") || slices.Contains(rep.View.Actions, "ui_cancel") {
+		t.Errorf("%v", rep.View.Actions)
 	}
 }

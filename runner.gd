@@ -528,8 +528,11 @@ func _inspect(request: Dictionary) -> Dictionary:
 		children.append_array(queue)
 		queue = children
 	var actions: Array[String] = []
+	var changed := ConfigFile.new()
+	changed.load("res://project.godot")
 	for action in InputMap.get_actions():
-		if not String(action).begins_with("ui_") and not String(action).begins_with("spatial_editor"):
+		# Godot's own ui_ actions are listed only once the project changes them.
+		if not String(action).begins_with("spatial_editor") and (not String(action).begins_with("ui_") or changed.has_section_key("input", action)):
 			actions.append(String(action))
 	return {
 		"scene": current_scene.scene_file_path if current_scene != null else "",

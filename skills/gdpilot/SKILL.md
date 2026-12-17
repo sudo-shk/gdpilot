@@ -43,6 +43,12 @@ Leave out `[autoload]` if you have none. Bind controls with `gdpilot input`, not
 ```bash
 gdpilot input jump Space W pad:a       # sets all bindings of one action
 gdpilot input aim_left Left mouse:right stick:left rstick:left   # left and right stick
+```
+
+Gamepad names: `pad:a b x y start back lb rb up down left right` (the last four are the D-pad),
+`stick:` and `rstick:` with `up down left right`, and `mouse:left right middle`.
+
+```bash
 gdpilot input                          # lists every action
 ```
 
@@ -128,6 +134,7 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
   position, instead of working out ticks. If it never comes true, the run fails.
 - Paths start below the current scene's root. The root itself is `.`, so its score is `.:score`.
   `/root/Name` reaches autoloads.
+- `value` is JSON: vectors are `[x, y]`. For anything else, `gdpilot inspect --node` shows how it is written.
 - `then` holds steps that start once an `expect` or `when` comes true, with `at` counted from that
   moment. Use it whenever the order of events matters. It can be nested.
 - `{"at": 5, "click": "text:Quit"}, {"at": 5, "expect_quit": true, "within": 30}` checks that the game quits.
@@ -138,8 +145,8 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
   failed step. `inspect` the same scenario with `--at` to look around at that moment.
 - `gdpilot play FILE --repeat 3` compares positions, velocities and script variables between
   identical runs, and names what differs.
-- `gdpilot swarm DIR --seeds 1..20` runs every scenario with many seeds in parallel, instead of the
-  seed in the file.
+- `gdpilot swarm tests/` runs every scenario in a folder in parallel, each with its own seed. Add
+  `--seeds 1..20` to run each with many seeds instead. `play` takes folders too, and prints every run.
 - For long or repetitive scenarios, generate the JSON with a script.
 
 ## Traps
@@ -148,5 +155,6 @@ gdpilot inspect play.json --at 200     # after playing a scenario's inputs up to
 - Count `delta` for cooldowns and timers. `Time.get_ticks_msec()` is wrong here, because tests run
   faster than real time.
 - Give nodes made in code a `name`, or they can only be found as `@Node@12`.
-- A gamepad cannot press menu buttons until you bind it: `gdpilot input ui_accept Enter Space pad:a`.
+- A gamepad cannot press menu buttons until you bind it: `gdpilot input ui_accept Enter Space "Kp Enter" pad:a`.
+  This replaces all of Godot's bindings for `ui_accept`, so list every one you want to keep.
 - There are no screenshots. Check layout with the positions and sizes that `inspect` reports.

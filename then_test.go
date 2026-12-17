@@ -78,7 +78,7 @@ func TestThenStepsFailAndAreSkipped(t *testing.T) {
 			failed = append(failed, x.Step+" "+x.Check)
 		}
 	}
-	contains(t, strings.Join(failed, "\n"), "steps[0].then[0]", "after the step before it", "steps[1] .:phase", "its 1 then steps did not run")
+	contains(t, strings.Join(failed, "\n"), "steps[0].then[0]", "after steps[0] came true", "steps[1] .:phase", "its 1 then steps did not run")
 }
 
 func TestExpectQuit(t *testing.T) {
