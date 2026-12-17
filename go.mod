@@ -1,3 +1,3 @@
-module gdpilot
+module github.com/sudo-shk/gdpilot
 
-go 1.27
+go 1.25

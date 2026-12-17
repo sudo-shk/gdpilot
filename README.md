@@ -4,13 +4,18 @@ Lets coding agents and CI build and test Godot games without opening the editor.
 It runs the real game without a window, faster than real time, many copies at once.
 No addon is needed: the in-game runner is injected with `--script`.
 
-Early prototype. Needs Godot 4.5+ (it uses the `Logger` API). Tested only on Linux with 4.7.2.
+> **Early prototype.** Commands and JSON output may still change. Needs Godot 4.5 or newer.
+> Tested on Linux only. macOS and Windows builds exist but have never been run; reports are welcome.
 
-## Build
+## Install
+
+Download a binary from [Releases](https://github.com/sudo-shk/gdpilot/releases), or with Go 1.25+:
 
 ```bash
-mise install && mise exec -- go build -o gdpilot .
+go install github.com/sudo-shk/gdpilot@latest
 ```
+
+`godot` must be on your `PATH`, or set `$GODOT` or `--godot` to the binary.
 
 ## Use
 
@@ -99,3 +104,16 @@ Expect matching runs on the same machine and build only. Common causes of drift:
 - Projects with a custom main loop type are not supported, because the runner is the main loop.
 - The import step writes `.godot/`, `.import` and `.uid` files, as opening the editor would.
 - Scenarios run your game's code with your permissions. Only `user://` is isolated.
+
+## Development
+
+```bash
+mise install      # or use your own Go 1.25+
+go test ./...     # needs godot on PATH; tests that run the game are skipped without it
+```
+
+`runner.gd` is the part that runs inside the game. `testdata/platformer` is the game the tests play.
+
+## License
+
+[MIT](LICENSE). Not affiliated with the Godot Foundation.

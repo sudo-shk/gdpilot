@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,7 +25,7 @@ const usage = `gdpilot: build and test Godot games without opening the editor
   gdpilot play    SCENARIO.json          [flags]   run one scripted playtest
   gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
 
-Every command takes --project DIR and --json.
+Every command takes --project DIR and --json. "gdpilot version" prints the version.
 Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
 Run "gdpilot COMMAND -h" for flags.
 `
@@ -46,6 +47,14 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, error) {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stdout, usage)
+		return true, nil
+	}
+	if args[0] == "--version" || args[0] == "version" {
+		version := "(unknown)"
+		if info, ok := debug.ReadBuildInfo(); ok {
+			version = info.Main.Version
+		}
+		fmt.Fprintln(stdout, "gdpilot", version)
 		return true, nil
 	}
 	commands := map[string]func(context.Context, *common, []string) (bool, error){
