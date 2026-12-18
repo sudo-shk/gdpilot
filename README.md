@@ -138,6 +138,7 @@ written as Godot text: `{"var": "Transform2D(...)"}`.
   rewritten; you get a warning for each one that breaks.
 - It refuses to save if loading the scene would change something you did not ask for.
 - If the scene is open in the editor, the editor will offer to reload it.
+- A scene written by hand gets `uid`s on its first edit, as it would when the editor saves it.
 
 Scripts in the scene run `_init` and property setters while it is edited, which the editor avoids.
 

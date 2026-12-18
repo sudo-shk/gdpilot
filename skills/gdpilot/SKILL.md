@@ -16,7 +16,8 @@ machine-readable output. Exit codes: 0 passed, 1 problems found, 2 bad usage or 
    the installed Godot version, so trust it over memory.
 2. Write `.gd` scripts and `project.godot` directly, as text.
 3. `gdpilot scene FILE --edit ...`: change scenes. Do not write `.tscn` files by hand.
-4. `gdpilot check`: run it after every change. Fix everything before going on.
+4. `gdpilot check`: run it after every change, including the last one. Fix everything before going on.
+   `play` only loads the scenes it reaches, so it does not replace `check`.
 5. `gdpilot inspect`: see what is really in the running game, and what can be clicked.
 6. `gdpilot play FILE.json`: prove that the behaviour works. A clean `check` only shows that the
    game starts.
