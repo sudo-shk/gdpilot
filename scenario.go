@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -38,6 +39,10 @@ type Step struct {
 	Tap     string          `json:"tap,omitempty"`
 	Key     string          `json:"key,omitempty"`
 	Click   json.RawMessage `json:"click,omitempty"`
+	Move    []float64       `json:"move,omitempty"`
+	By      []float64       `json:"by,omitempty"`
+	Axis    string          `json:"axis,omitempty"`
+	To      *float64        `json:"to,omitempty"`
 	For     int             `json:"for,omitempty"`
 	Expect  string          `json:"expect,omitempty"`
 	When    string          `json:"when,omitempty"`
@@ -128,6 +133,9 @@ func (s *Scenario) prepare(steps []Step, name string, limit int) (int, error) {
 
 var shotName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// axisNames are the gamepad axes an axis step moves; runner.gd has them too.
+var axisNames = []string{"left_x", "left_y", "right_x", "right_y", "lt", "rt"}
+
 // holds is how many ticks an input stays down.
 func (s *Step) holds() int {
 	if s.Tap == "" && s.Key == "" && len(s.Click) == 0 {
@@ -141,10 +149,13 @@ func (s *Step) holds() int {
 
 // input names the step's input, for messages.
 func (s *Step) input() string {
-	for _, kind := range [][2]string{{"press", s.Press}, {"release", s.Release}, {"tap", s.Tap}, {"key", s.Key}, {"click", string(s.Click)}} {
+	for _, kind := range [][2]string{{"press", s.Press}, {"release", s.Release}, {"tap", s.Tap}, {"key", s.Key}, {"click", string(s.Click)}, {"axis", s.Axis}} {
 		if kind[1] != "" {
 			return kind[0] + " " + kind[1]
 		}
+	}
+	if s.Move != nil {
+		return fmt.Sprintf("move %v", s.Move)
 	}
 	return ""
 }
@@ -172,13 +183,19 @@ func (s *Step) validateTest(target string) error {
 // validate checks one step, fills defaults and returns the last tick it needs.
 func (s *Step) validate() (int, error) {
 	kinds := 0
-	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Expect != "", s.Quit, s.Shot != ""} {
+	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Move != nil, s.Axis != "", s.Expect != "", s.Quit, s.Shot != ""} {
 		if set {
 			kinds++
 		}
 	}
 	if kinds != 1 {
-		return 0, errors.New("needs exactly one of press, release, tap, key, click, expect, expect_quit, shot")
+		return 0, errors.New("needs exactly one of press, release, tap, key, click, move, axis, expect, expect_quit, shot")
+	}
+	if s.By != nil && s.Move == nil {
+		return 0, errors.New("by belongs on a move")
+	}
+	if s.To != nil && s.Axis == "" {
+		return 0, errors.New("to belongs on an axis")
 	}
 	if s.At < 0 || s.For < 0 || s.Within < 0 {
 		return 0, errors.New("at, for and within must not be negative")
@@ -223,7 +240,20 @@ func (s *Step) validate() (int, error) {
 	} else if s.Op != "" || len(s.Value) > 0 || s.Within != 0 {
 		return 0, errors.New("op, value and within only apply to expect and when")
 	}
-	if s.Press != "" || s.Release != "" {
+	if s.Move != nil {
+		if len(s.Move) != 2 || s.By != nil && len(s.By) != 2 {
+			return 0, errors.New("move takes [x, y], and by, if given, [dx, dy]")
+		}
+	}
+	if s.Axis != "" {
+		if !slices.Contains(axisNames, s.Axis) {
+			return 0, fmt.Errorf("unknown axis %q; use %s", s.Axis, strings.Join(axisNames, ", "))
+		}
+		if s.To == nil || *s.To < -1 || *s.To > 1 {
+			return 0, errors.New("axis needs to, from -1 to 1")
+		}
+	}
+	if s.Press != "" || s.Release != "" || s.Move != nil || s.Axis != "" {
 		if s.For != 0 {
 			return 0, errors.New("for applies to tap, key and click")
 		}
