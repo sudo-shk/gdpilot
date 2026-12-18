@@ -28,7 +28,7 @@ var sceneEditSource []byte
 //go:embed input_map.gd
 var inputMapSource []byte
 
-const protocolVersion = 1
+const protocolVersion = 2
 
 // Engine runs scenarios against one Godot project.
 type Engine struct {
@@ -110,6 +110,7 @@ type wireResult struct {
 	Dropped    int                        `json:"errors_dropped"`
 	Trace      []Sample                   `json:"trace"`
 	Hashes     []string                   `json:"hashes"`
+	Recorded   *wireRecording             `json:"recorded"`
 	Dump       map[string]json.RawMessage `json:"dump"`
 	Inspect    json.RawMessage            `json:"inspect"`
 	Edit       json.RawMessage            `json:"edit"`
@@ -168,8 +169,16 @@ func (e *Engine) Close() {
 
 // exec runs Godot and returns its combined output.
 func (e *Engine) exec(ctx context.Context, env []string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, e.Timeout)
-	defer cancel()
+	return e.execFor(ctx, e.Timeout, env, args...)
+}
+
+// execFor is exec with its own time limit; 0 means none.
+func (e *Engine) execFor(ctx context.Context, timeout time.Duration, env []string, args ...string) (string, error) {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, e.Godot, args...)
 	cmd.Dir = e.Project
 	cmd.Env = append(os.Environ(), env...)
@@ -280,16 +289,29 @@ type RunOptions struct {
 	Check   []string `json:"check,omitempty"` // load these files instead of playing
 	// Shots is where screenshots go: the path up to the shot's name. Empty skips them.
 	Shots string `json:"shot_prefix,omitempty"`
+	// Live hands the game to a person in a window until they close it.
+	Live bool `json:"live,omitempty"`
+	// Record, with Live, records their input. It needs what a replay has too:
+	// the fixed timestep and an empty user:// directory.
+	Record bool `json:"record,omitempty"`
 }
 
-// Run plays one scenario in its own process with its own user:// directory.
-func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOptions) (*Result, error) {
+// launched is what one Godot process left behind. wire is nil if it wrote no result.
+type launched struct {
+	wire   *wireResult
+	out    string
+	wall   time.Duration
+	runErr error
+}
+
+// launch runs the runner in its own process with its own user:// directory.
+// mode replaces --headless; nil opens a window on the user's own display.
+func (e *Engine) launch(ctx context.Context, timeout time.Duration, s *Scenario, opts RunOptions, mode, modeEnv []string) (*launched, error) {
 	dir, err := os.MkdirTemp(e.tmp, "run-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	opts.AutoEnd = s.autoEnd
 	input := struct {
 		*Scenario
 		RunOptions
@@ -302,44 +324,60 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	if err := os.WriteFile(scenarioPath, data, 0o644); err != nil {
 		return nil, err
 	}
-	env := append(isolatedEnv(dir),
-		"GDPILOT_SCENARIO="+scenarioPath, "GDPILOT_RESULT="+resultPath, "GODOT_MCP_RUNTIME=0")
+	env := []string{"GDPILOT_SCENARIO=" + scenarioPath, "GDPILOT_RESULT=" + resultPath, "GODOT_MCP_RUNTIME=0"}
+	args := append(mode, "--no-header", "--path", e.Project, "--script", e.runner)
+	if !opts.Live || opts.Record {
+		env = append(env, isolatedEnv(dir)...)
+		args = append(args, "--fixed-fps", strconv.Itoa(e.tps))
+	}
+	env = append(env, modeEnv...)
+	start := time.Now()
+	out, runErr := e.execFor(ctx, timeout, env, args...)
+	l := &launched{out: out, wall: time.Since(start), runErr: runErr}
+	raw, readErr := os.ReadFile(resultPath)
+	if readErr != nil {
+		return l, nil
+	}
+	l.wire = &wireResult{}
+	if err := json.Unmarshal(raw, l.wire); err != nil {
+		return nil, fmt.Errorf("unreadable runner result: %w", err)
+	}
+	if l.wire.Protocol != protocolVersion {
+		return nil, fmt.Errorf("runner speaks protocol %d, expected %d", l.wire.Protocol, protocolVersion)
+	}
+	return l, nil
+}
 
-	mode := []string{"--headless"}
+// Run plays one scenario headless, or rendered if it takes screenshots.
+func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOptions) (*Result, error) {
+	opts.AutoEnd = s.autoEnd
+	mode, env := []string{"--headless"}, []string(nil)
 	if s.shots {
 		// Every run of such a scenario renders, so repeats stay comparable.
 		e.screenOnce.Do(func() { e.screen, e.screenErr = startDisplay(e.tmp) })
 		if e.screenErr != nil {
 			return nil, e.screenErr
 		}
-		mode = e.screen.args()
-		env = append(env, e.screen.env...)
+		mode, env = e.screen.args(), e.screen.env
 	}
-	start := time.Now()
-	out, runErr := e.exec(ctx, env, append(mode, "--no-header",
-		"--fixed-fps", strconv.Itoa(e.tps), "--path", e.Project, "--script", e.runner)...)
-	wall := time.Since(start)
-
+	l, err := e.launch(ctx, e.Timeout, s, opts, mode, env)
+	if err != nil {
+		return nil, err
+	}
+	out, runErr, wall := l.out, l.runErr, l.wall
 	res := &Result{Scenario: name, Seed: s.Seed, WallMS: wall.Milliseconds(),
 		Expects: []ExpectResult{}, Errors: []EngineError{}}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, ctx.Err()
 	}
-	raw, readErr := os.ReadFile(resultPath)
-	if readErr != nil {
+	if l.wire == nil {
 		res.Status, res.LogTail = "crashed", tail(out, 40)
 		if errors.Is(runErr, context.DeadlineExceeded) {
 			res.Status = "timeout"
 		}
 		return res, nil
 	}
-	var wire wireResult
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return nil, fmt.Errorf("unreadable runner result: %w", err)
-	}
-	if wire.Protocol != protocolVersion {
-		return nil, fmt.Errorf("runner speaks protocol %d, expected %d", wire.Protocol, protocolVersion)
-	}
+	wire := *l.wire
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
 	res.view, res.edit, res.Shots = wire.Inspect, wire.Edit, wire.Shots

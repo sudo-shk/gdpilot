@@ -45,8 +45,9 @@ gdpilot input jump Space W pad:a       # sets all bindings of one action
 gdpilot input aim_left Left mouse:right stick:left rstick:left   # left and right stick
 ```
 
-Gamepad names: `pad:a b x y start back lb rb up down left right` (the last four are the D-pad),
-`stick:` and `rstick:` with `up down left right`, and `mouse:left right middle`.
+Gamepad names: `pad:a b x y start back guide lb rb ls rs up down left right` (the last four are the
+D-pad), `stick:` and `rstick:` with `up down left right`, and `mouse:left right middle wheel_up
+wheel_down back forward`.
 
 ```bash
 gdpilot input                          # lists every action
@@ -136,6 +137,8 @@ gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
 - Paths start below the current scene's root. The root itself is `.`, so its score is `.:score`.
   `/root/Name` reaches autoloads.
 - `value` is JSON: vectors are `[x, y]`. For anything else, `gdpilot inspect --node` shows how it is written.
+- `move` (`[x, y]`) moves the mouse, and `axis` (`left_x`, `left_y`, `right_x`, `right_y`, `lt`, `rt`)
+  moves a gamepad axis `to` a value from -1 to 1. Recordings use them.
 - `then` holds steps that start once an `expect` or `when` comes true, with `at` counted from that
   moment. Use it whenever the order of events matters. It can be nested.
 - `{"at": 60, "shot": "level1"}` saves `shots/<scenario>-level1.png` (set the folder with `--shots`).
@@ -153,6 +156,20 @@ gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
 - `gdpilot swarm tests/` runs every scenario in a folder in parallel, each with its own seed. Add
   `--seeds 1..20` to run each with many seeds instead. `play` takes folders too, and prints every run.
 - For long or repetitive scenarios, generate the JSON with a script.
+
+## Let a person play
+
+Feel, difficulty and bugs a person has seen need a person. `gdpilot run` opens the game for them and
+waits until they close it, so you cannot run it yourself. To get something you can reproduce, ask
+them to run this in their terminal:
+
+```bash
+gdpilot run --record bug.json              # add --from setup.json to start where a scenario ends
+```
+
+It saves their input as a scenario, then checks that a replay matches what they played. Then
+`gdpilot play bug.json` and `gdpilot inspect bug.json --at TICK` show what happened, and `expect`
+steps added to the file turn it into a test. If it says REPLAY DIFFERS, fix that first: see Traps.
 
 ## Traps
 

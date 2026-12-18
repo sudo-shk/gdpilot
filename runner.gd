@@ -2,7 +2,7 @@ extends SceneTree
 ## gdpilot in-game runner. Injected with --script; never copied into a project.
 ## Reads a scenario from $GDPILOT_SCENARIO, writes a result to $GDPILOT_RESULT.
 
-const PROTOCOL := 1
+const PROTOCOL := 2
 const MAX_DEPTH := 8
 const MAX_ERRORS := 500
 
@@ -63,12 +63,34 @@ var hashing := false
 var seen: Dictionary = {}
 var written := false
 var status := "quit_early"
+var mouse_at: Variant = null  # where the last input put the mouse
+var mouse_buttons := 0  # the mask of mouse buttons inputs hold down
+var keys_down: Dictionary = {}  # keycodes inputs hold down, for modifiers
+
+# Live: a person plays in a window. Recording: their input becomes steps.
+var live := false
+var recording := false
+var recorded: Array[Dictionary] = []
+var held: Dictionary = {}  # input name -> its step, until it is let go
+var axes: Dictionary = {}  # axis name -> last recorded value
+var skipped: Dictionary = {}  # input that steps cannot express -> count
+var recorded_mouse: Variant = null  # where the recorded input left the mouse
+var closed := false  # the player closed the window
+var started_usec := 0
+var input_names: GDScript
+
+const AXES := {JOY_AXIS_LEFT_X: "left_x", JOY_AXIS_LEFT_Y: "left_y", JOY_AXIS_RIGHT_X: "right_x",
+		JOY_AXIS_RIGHT_Y: "right_y", JOY_AXIS_TRIGGER_LEFT: "lt", JOY_AXIS_TRIGGER_RIGHT: "rt"}
+const MODIFIERS := {KEY_SHIFT: "shift_pressed", KEY_CTRL: "ctrl_pressed", KEY_ALT: "alt_pressed", KEY_META: "meta_pressed"}
 
 
 func _init() -> void:
 	OS.add_logger(errors)
 	scenario = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("GDPILOT_SCENARIO")))
-	total = int(scenario.ticks)
+	live = scenario.get("live", false)
+	recording = live and scenario.get("record", false)
+	input_names = load(get_script().resource_path.get_base_dir().path_join("input_map.gd"))
+	total = int(scenario.ticks) if not live else 1 << 60
 	OS.delay_usec(int(scenario.get("delay_usec", 0)))
 	# Seeded before autoloads are created, so their _ready is covered too.
 	seed(int(scenario.seed))
@@ -103,11 +125,132 @@ func _initialize() -> void:
 		_finish("scene_failed")
 		quit()
 		return
+	if live:
+		root.close_requested.connect(func() -> void: closed = true)
+	if recording:
+		_start_recording()
 	var scene := packed.instantiate()
 	root.add_child(scene)
 	current_scene = scene
 	for step: Dictionary in scenario.get("steps", []):
 		_schedule(step)
+
+
+## The replay runs headless at the project's viewport size, so the window shows
+## the game at that size too, scaled to fit, and input is recorded in its pixels.
+func _start_recording() -> void:
+	if root.content_scale_mode == Window.CONTENT_SCALE_MODE_DISABLED:
+		root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_size = Vector2i(
+			ProjectSettings.get_setting("display/window/size/viewport_width", 1152),
+			ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	root.window_input.connect(_record)
+	# Godot lets go of everything held when the window loses focus.
+	root.focus_exited.connect(func() -> void:
+		for input: String in held.keys():
+			_hold(input, false))
+	started_usec = Time.get_ticks_usec()
+
+
+## Input reaches the window between ticks, so it counts for the tick that comes
+## next: the tick at which a replay sends it.
+func _record(event: InputEvent) -> void:
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return  # made by Godot from other input, which a replay sends again
+	if event is InputEventMouse:
+		event = event.xformed_by(root.get_final_transform().affine_inverse())
+	if event is InputEventKey:
+		if event.echo:
+			return
+		var code: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		var key_name := OS.get_keycode_string(code)
+		if code == KEY_NONE or OS.find_keycode_from_string(key_name) != code:
+			_skip("key " + event.as_text())
+		else:
+			_hold(key_name, event.pressed)
+	elif event is InputEventMouseMotion:
+		_record_move(event.position, event.relative)
+	elif event is InputEventMouseButton:
+		var button: Variant = input_names.MOUSE.find_key(event.button_index)
+		if button == null:
+			_skip("mouse button %d" % event.button_index)
+			return
+		if recorded_mouse == null or not event.position.is_equal_approx(recorded_mouse):
+			_record_move(event.position, event.position - (recorded_mouse if recorded_mouse != null else event.position))
+		_hold("mouse:" + button, event.pressed)
+	elif event is InputEventJoypadButton:
+		var button: Variant = input_names.PAD.find_key(event.button_index)
+		if event.device != 0:
+			_skip("gamepad %d" % (event.device + 1))
+		elif button == null:
+			_skip("gamepad button %d" % event.button_index)
+		else:
+			_hold("pad:" + button, event.pressed)
+	elif event is InputEventJoypadMotion:
+		if event.device != 0:
+			_skip("gamepad %d" % (event.device + 1))
+		elif not AXES.has(event.axis):
+			_skip("gamepad axis %d" % event.axis)
+		elif axes.get(AXES[event.axis]) != event.axis_value:
+			axes[AXES[event.axis]] = event.axis_value
+			var last: Dictionary = recorded.back() if not recorded.is_empty() else {}
+			if last.get("at") == tick and last.get("axis") == AXES[event.axis]:
+				last.to = event.axis_value
+			else:
+				recorded.append({"at": tick, "axis": AXES[event.axis], "to": event.axis_value})
+	elif event is InputEventAction:
+		recorded.append({"at": tick, "press" if event.pressed else "release": String(event.action)})
+	else:
+		_skip(event.get_class())
+
+
+func _skip(what: String) -> void:
+	skipped[what] = skipped.get(what, 0) + 1
+
+
+## A press starts a step; letting go says how long it lasted.
+func _hold(input: String, pressed: bool) -> void:
+	if held.has(input):
+		var step: Dictionary = held[input]
+		step.for = maxi(1, tick - int(step.at))
+		held.erase(input)
+		if not pressed:
+			return
+	if pressed:
+		var step := {"at": tick, "key": input}
+		recorded.append(step)
+		held[input] = step
+
+
+## Motion in one tick becomes one move, unless other input came in between.
+func _record_move(position: Vector2, relative: Vector2) -> void:
+	var last: Dictionary = recorded.back() if not recorded.is_empty() else {}
+	if last.get("at") == tick and last.has("move"):
+		last.by = [last.by[0] + relative.x, last.by[1] + relative.y]
+		last.move = [position.x, position.y]
+	else:
+		var from: Vector2 = recorded_mouse if recorded_mouse != null else position - relative
+		recorded.append({"at": tick, "move": [position.x, position.y], "by": [relative.x, relative.y], "from": from})
+	recorded_mouse = position
+
+
+## The steps so far; inputs still held last until now.
+func _recorded_steps() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for step in recorded:
+		var copy := step.duplicate()
+		if copy.has("key") and not copy.has("for"):
+			copy.for = maxi(1, tick - int(copy.at))
+		if copy.has("move"):
+			# Leave out what a replay works out by itself: the distance moved.
+			var from: Vector2 = copy.from
+			var moved := Vector2(copy.move[0], copy.move[1]) - from
+			if moved.is_equal_approx(Vector2(copy.by[0], copy.by[1])):
+				copy.erase("by")
+			copy.erase("from")
+		out.append(copy)
+	return out
 
 
 ## The headless window is 64x64, which breaks UI layout and clicks. A size set
@@ -138,6 +281,10 @@ func _schedule(step: Dictionary) -> void:
 	elif step.has("click"):
 		_on(at, _mouse.bind(step.click, true))
 		_on(at + hold, _mouse.bind(step.click, false))
+	elif step.has("move"):
+		_on(at, _move.bind(Vector2(step.move[0], step.move[1]), step.get("by")))
+	elif step.has("axis"):
+		_on(at, _axis.bind(step.axis, float(step.to)))
 	elif step.has("shot"):
 		shots_pending += 1
 		_on(at, _shot.bind(step.shot))
@@ -163,6 +310,8 @@ func _on(at: int, what: Callable) -> void:
 
 
 func _send(event: InputEvent) -> void:
+	if live and event is InputEventMouse:
+		event = event.xformed_by(root.get_final_transform())  # steps are in the game's pixels, input in the window's
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
@@ -180,10 +329,9 @@ func _action(action: String, pressed: bool) -> void:
 
 ## Takes the names `gdpilot input` takes, so any binding can be tested.
 func _key(key: String, pressed: bool) -> void:
-	var names: GDScript = load(get_script().resource_path.get_base_dir().path_join("input_map.gd"))
-	var event: InputEvent = names.make(key)
+	var event: InputEvent = input_names.make(key)
 	if event == null:
-		push_error("gdpilot: " + names.unknown(key))
+		push_error("gdpilot: " + input_names.unknown(key))
 		return
 	# Bindings match any device; a real event comes from one. Keyboard and mouse
 	# have their own ids since Godot 4.7, which new events start with.
@@ -194,9 +342,59 @@ func _key(key: String, pressed: bool) -> void:
 		event.pressed = pressed
 	if event is InputEventKey:
 		event.keycode = event.physical_keycode
+		if pressed:
+			keys_down[event.keycode] = true
+		else:
+			keys_down.erase(event.keycode)
+		_add_modifiers(event)
 	elif event is InputEventMouseButton:
-		event.position = root.get_mouse_position()
-		event.global_position = event.position
+		_press_mouse(event, _mouse_position(), pressed)
+		return
+	_send(event)
+
+
+## Shift, Ctrl, Alt and Meta held by other key steps, as a real keyboard reports them.
+func _add_modifiers(event: InputEventWithModifiers) -> void:
+	for code: Key in MODIFIERS:
+		if keys_down.has(code):
+			event.set(MODIFIERS[code], true)
+
+
+func _mouse_position() -> Vector2:
+	return mouse_at if mouse_at != null else root.get_mouse_position()
+
+
+func _press_mouse(event: InputEventMouseButton, position: Vector2, pressed: bool) -> void:
+	var bit := 1 << (event.button_index - 1)
+	mouse_buttons = mouse_buttons | bit if pressed else mouse_buttons & ~bit
+	event.button_mask = mouse_buttons
+	event.position = position
+	event.global_position = position
+	event.pressed = pressed
+	_add_modifiers(event)
+	mouse_at = position
+	_send(event)
+
+
+## Moves the mouse. by is the motion it reports, which differs from the
+## distance travelled when the game captures the mouse.
+func _move(position: Vector2, by: Variant) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = position
+	event.global_position = position
+	event.relative = Vector2(by[0], by[1]) if by != null else position - _mouse_position()
+	event.screen_relative = event.relative
+	event.button_mask = mouse_buttons
+	_add_modifiers(event)
+	mouse_at = position
+	_send(event)
+
+
+func _axis(axis: String, value: float) -> void:
+	var event := InputEventJoypadMotion.new()
+	event.device = 0
+	event.axis = AXES.find_key(axis)
+	event.axis_value = value
 	_send(event)
 
 
@@ -226,17 +424,10 @@ func _mouse(target: Variant, pressed: bool) -> void:
 		position = control.get_global_transform_with_canvas() * (control.size / 2.0)
 	else:
 		position = Vector2(target[0], target[1])
-	var motion := InputEventMouseMotion.new()
-	motion.position = position
-	motion.global_position = position
-	_send(motion)
+	_move(position, null)
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
-	event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
-	event.position = position
-	event.global_position = position
-	event.pressed = pressed
-	_send(event)
+	_press_mouse(event, position, pressed)
 
 
 ## Runs before any node's _physics_process. Here `tick` ticks have completed.
@@ -271,12 +462,23 @@ func _physics_process(_delta: float) -> bool:
 	for what: Callable in events.get(tick, []):
 		what.call()
 	events.erase(tick)
+	if live and tick % (2 * Engine.physics_ticks_per_second) == 0:
+		_write("running")  # what is kept if the game crashes or is killed
 	tick += 1
 	return false
 
 
 func _process(_delta: float) -> bool:
 	frames += 1
+	if recording:
+		# --fixed-fps makes each frame one tick, as in a replay, but runs as fast
+		# as it can. A person needs real time.
+		var due := started_usec + frames * 1000000 / Engine.physics_ticks_per_second
+		var now := Time.get_ticks_usec()
+		if due > now:
+			OS.delay_usec(due - now)
+	if live:
+		return written
 	# A game that sets Engine.time_scale to 0 stops physics ticks for good.
 	if not written and frames > total * 20 + 600:
 		_finish("stalled")
@@ -285,6 +487,9 @@ func _process(_delta: float) -> bool:
 
 func _finalize() -> void:
 	if written:
+		return
+	if live:
+		_finish("closed" if closed else "game_quit")
 		return
 	for step in expects:
 		if step.has("expect_quit") and tick >= int(step.at):
@@ -478,7 +683,9 @@ func _state() -> Dictionary:
 	var out := {}
 	hashing = true
 	seen.clear()
-	_collect(root, out)
+	# The root window itself is left out: its size is the screen's, not the game's.
+	for child in root.get_children(true):
+		_collect(child, out)
 	hashing = false
 	for pattern: String in scenario.get("ignore_state", []):
 		for key: String in out.keys():
@@ -708,6 +915,10 @@ func _finish(how: String) -> void:
 	for step in expects + waiting if how != "stopped_at_failure" else []:
 		expect_results.append({"index": int(step.index), "ok": false, "tick": tick,
 				"reason": "run ended before this was settled"})
+	_write(how)
+
+
+func _write(how: String) -> void:
 	errors.lock.lock()
 	var result := {
 		"protocol": PROTOCOL,
@@ -725,6 +936,11 @@ func _finish(how: String) -> void:
 		"shots": shots,
 	}
 	errors.lock.unlock()
-	var file := FileAccess.open(OS.get_environment("GDPILOT_RESULT"), FileAccess.WRITE)
+	if recording:
+		result.recorded = {"steps": _recorded_steps(), "skipped": skipped}
+	# Written whole, then renamed, so a kill never leaves half a file.
+	var path := OS.get_environment("GDPILOT_RESULT")
+	var file := FileAccess.open(path + ".part", FileAccess.WRITE)
 	file.store_string(JSON.stringify(result, "", false, true))
 	file.close()
+	DirAccess.rename_absolute(path + ".part", path)

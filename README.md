@@ -57,6 +57,8 @@ gdpilot play  jump.json --repeat 3              # same seed, compare state
 gdpilot play  jump.json --fail-fast             # stop at the first failed step
 gdpilot play  tests/                            # every scenario in a folder, with its own seed
 gdpilot swarm scenarios/ --seeds 1..20 --json   # everything, in parallel
+gdpilot run                                     # play the game yourself; errors are listed at the end
+gdpilot run --record bug.json                   # and save what you did, so an agent can replay it
 ```
 
 Exit codes: 0 passed, 1 a run failed or drifted, 2 bad usage or setup.
@@ -139,6 +141,47 @@ written as Godot text: `{"var": "Transform2D(...)"}`.
 
 Scripts in the scene run `_init` and property setters while it is edited, which the editor avoids.
 
+### run
+
+For you, not your agent: the game opens in a window on your screen, so you can see how it is
+coming along. Play, then close the window, and the errors the game hit are listed. It runs as it
+would from the editor, with your saves in `user://`.
+
+```bash
+gdpilot run                                     # the main scene
+gdpilot run --scene level2.tscn
+gdpilot run --from to_boss.json                 # play a scenario's inputs first, then hand over
+```
+
+It refuses to start when stdin is not a terminal, which is how agents run commands, because it
+waits for a person.
+
+#### Recording
+
+With `--record FILE.json`, every key, mouse and gamepad input is saved as a scenario, so `play`
+shows the same game again and an agent can find the moment something went wrong.
+
+```bash
+gdpilot run --record bug.json
+gdpilot run --record jump.json --scene level2.tscn --seed 7
+```
+
+Afterwards it replays the recording headless, as `play` will, and compares the game's state with
+your session every 10 ticks. If they differ, it says from which tick: the replay is not the game you
+played, usually because of [wall-clock time or `randomize()`](#determinism).
+
+- The game runs at real speed with the timestep `play` uses, and with an empty `user://`, as in `play`.
+- The window shows the game at its project viewport size, scaled to fit, so the replay sees the same screen.
+- If the game quits by itself, the recording expects it to quit at the same tick.
+- Ctrl+C in the terminal stops too, and keeps all but the last second or two.
+- Errors while you play are reported, and the replay must meet the same ones.
+- Not recorded, with a warning: touch, a second gamepad, and buttons without a name. Typed text
+  is replayed as keys, without the characters they produce. A press shorter than a tick, such as
+  a mouse wheel click, lasts one tick in the replay.
+
+Add `expect` steps to the file to turn what you found into a test. Exit code 1 means errors while you
+played, or a replay that differs.
+
 ## Scenario
 
 ```json
@@ -163,6 +206,8 @@ run ends when every step is settled.
 | `tap` | Press an action for `for` ticks (default 2) |
 | `key` | Press a key, mouse or gamepad input by name, such as `K`, `pad:a` or `stick:left` |
 | `click` | `[x, y]`, a Control path, or `text:LABEL` for a visible control |
+| `move` | Move the mouse to `[x, y]`. `by` sets the motion it reports, for a captured mouse |
+| `axis` | Move a gamepad axis (`left_x`, `left_y`, `right_x`, `right_y`, `lt`, `rt`) `to` a value from -1 to 1 |
 | `when` | Added to any input above, with `op`, `value` and `within`: waits for the condition, and fails if it never comes true |
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |
 | `then` | Added to an `expect` or `when`: steps that start once it comes true, with `at` counted from that tick |
@@ -203,6 +248,7 @@ Expect matching runs on the same machine and build only. Common causes of drift:
 ## Limits
 
 - Screenshots need a virtual display and use the Compatibility renderer: see [Screenshots](#screenshots).
+- `run` needs a desktop session; it does not work over SSH or in CI.
 - A custom main loop (`application/run/main_loop_type`) is replaced by the runner, so its code does not
   run. gdpilot warns when a project has one.
 - The import step writes `.godot/`, `.import` and `.uid` files, as opening the editor would.

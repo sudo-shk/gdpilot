@@ -30,6 +30,7 @@ const usage = `gdpilot: build and test Godot games without opening the editor
   gdpilot input   [ACTION KEY...]        [flags]   list or set keyboard, mouse and gamepad bindings
   gdpilot play    SCENARIO.json          [flags]   run one scripted playtest
   gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
+  gdpilot run                            [flags]   play the game yourself; --record FILE.json saves it for play
   gdpilot skill                          [flags]   print or --install instructions for agents
 
 Every command takes --project DIR and --json. "gdpilot version" prints the version.
@@ -66,11 +67,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 	}
 	commands := map[string]func(context.Context, *common, []string) (bool, error){
 		"check": runCheck, "inspect": runInspect, "play": runPlay, "swarm": runPlay,
-		"scene": runScene, "api": runAPI, "skill": runSkill, "input": runInput,
+		"scene": runScene, "api": runAPI, "skill": runSkill, "input": runInput, "run": runGame,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
-		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, input, play, swarm or skill", args[0])
+		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, input, play, swarm, run or skill", args[0])
 	}
 	return command(ctx, newCommon(args[0], stdout, stderr), args[1:])
 }
