@@ -33,6 +33,7 @@ func contains(t *testing.T, text string, parts ...string) {
 }
 
 func TestParseOpsRejectsMistakes(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		`{}`:                            "must be a JSON list",
 		`[]`:                            "empty",
@@ -79,6 +80,7 @@ func _on_timeout() -> void:
 `
 
 func TestSceneEditKeepsReferencesAndIDs(t *testing.T) {
+	t.Parallel()
 	dir := project(t, map[string]string{"linked.gd": linkedScript, "linked.tscn": linkedScene})
 	edit(t, dir, true, "linked.tscn", `[{"rename":"Old","to":"New"},{"move":"New","parent":"Box"}]`)
 	text := read(t, dir, "linked.tscn")
@@ -96,6 +98,7 @@ func TestSceneEditKeepsReferencesAndIDs(t *testing.T) {
 }
 
 func TestSceneEditValues(t *testing.T) {
+	t.Parallel()
 	dir := project(t, map[string]string{"coin.gd": "class_name Coin\nextends Area2D\n@export var value := 1\n"})
 	edit(t, dir, true, "main.tscn", `[
 		{"add":"Gold","type":"Coin","parent":"Floor","values":{"value":7,"position":[1,2]},"groups":["coins"]},
@@ -110,6 +113,7 @@ func TestSceneEditValues(t *testing.T) {
 }
 
 func TestSceneEditIsAllOrNothing(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	before := read(t, dir, "main.tscn")
 	for ops, want := range map[string]string{
@@ -137,6 +141,7 @@ func TestSceneEditIsAllOrNothing(t *testing.T) {
 }
 
 func TestSceneEditWarnsAboutAnimationTracks(t *testing.T) {
+	t.Parallel()
 	dir := project(t, map[string]string{"anim.tscn": `[gd_scene format=3]
 
 [sub_resource type="Animation" id="a"]
@@ -162,7 +167,7 @@ libraries = {&"": SubResource("l")}
 
 // A whole game from an empty directory, with no editor and no hand-written scene.
 func TestBuildGameFromNothing(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, text string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
@@ -186,7 +191,7 @@ func TestBuildGameFromNothing(t *testing.T) {
 }
 
 func TestAPI(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Parallel()
 	for name, want := range map[string]string{
 		"CharacterBody2D.move_and_slide": "CharacterBody2D.move_and_slide",
 		"Sprite2D.position":              "Node2D.position", // inherited
@@ -194,25 +199,26 @@ func TestAPI(t *testing.T) {
 		"@export_range":                  "@GDScript.@export_range",
 	} {
 		var rep APIReport
-		cli(t, "testdata/platformer", true, &rep, "api", name)
+		cli(t, fixture(t), true, &rep, "api", name)
 		if len(rep.Members) == 0 || rep.Members[0].Name != want || rep.Members[0].Summary == "" {
 			t.Errorf("%s: %+v", name, rep.Members)
 		}
 	}
 	var rep APIReport
-	cli(t, "testdata/platformer", true, &rep, "api", "timer")
+	cli(t, fixture(t), true, &rep, "api", "timer")
 	if rep.Class == nil || rep.Class.Name != "Timer" || len(rep.Class.Signals) != 1 {
 		t.Errorf("%+v", rep.Class)
 	}
 	rep = APIReport{}
-	cli(t, "testdata/platformer", false, &rep, "api", "CharacterBody2D.move_and_slid")
+	cli(t, fixture(t), false, &rep, "api", "CharacterBody2D.move_and_slid")
 	if len(rep.Suggestions) == 0 || rep.Suggestions[0] != "CharacterBody2D.move_and_slide" {
 		t.Errorf("%v", rep.Suggestions)
 	}
-	cli(t, "testdata/platformer", true, &rep, "api", "--search", "camera", "shake")
+	cli(t, fixture(t), true, &rep, "api", "--search", "camera", "shake")
 }
 
 func TestPlainText(t *testing.T) {
+	t.Parallel()
 	in := "\n\t\tUse [method Node.add_child] with [param node] and [Node2D].\n\t\t[codeblocks]\n\t\t[gdscript]\n\t\tif ok:\n\t\t\tgo()\n\t\t[/gdscript]\n\t\t[csharp]\n\t\tGo();\n\t\t[/csharp]\n\t\t[/codeblocks]\n\t"
 	got := plainText(in)
 	contains(t, got, "Use `Node.add_child()` with `node` and Node2D.", "if ok:\n\tgo()")

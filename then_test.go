@@ -43,6 +43,7 @@ func quitterProject(t *testing.T) string {
 }
 
 func TestThenFollowsWhatCameTrue(t *testing.T) {
+	t.Parallel()
 	dir := quitterProject(t)
 	r := playText(t, dir, true, `{"steps":[
 		{"at":5,"key":"S"},
@@ -67,6 +68,7 @@ func TestThenFollowsWhatCameTrue(t *testing.T) {
 }
 
 func TestThenStepsFailAndAreSkipped(t *testing.T) {
+	t.Parallel()
 	dir := quitterProject(t)
 	r := playText(t, dir, false, `{"steps":[
 		{"at":5,"expect":".:phase","op":"==","value":"title","then":[{"at":2,"expect":".:phase","op":"==","value":"nope"}]},
@@ -82,6 +84,7 @@ func TestThenStepsFailAndAreSkipped(t *testing.T) {
 }
 
 func TestExpectQuit(t *testing.T) {
+	t.Parallel()
 	dir := quitterProject(t)
 	playText(t, dir, true, `{"steps":[{"at":5,"key":"Q"},{"at":5,"expect_quit":true,"within":10}]}`)
 	// Not quitting, quitting too soon, and quitting before other steps all fail.
@@ -96,6 +99,7 @@ func TestExpectQuit(t *testing.T) {
 }
 
 func TestRunsEndWhenSettledUnlessTicksAreGiven(t *testing.T) {
+	t.Parallel()
 	dir := quitterProject(t)
 	const step = `"steps":[{"at":5,"expect":".","op":"exists","within":500}]}`
 	if r := playText(t, dir, true, `{`+step); r.Ticks != 5 {
@@ -107,6 +111,7 @@ func TestRunsEndWhenSettledUnlessTicksAreGiven(t *testing.T) {
 }
 
 func TestInspectFollowsThen(t *testing.T) {
+	t.Parallel()
 	dir := quitterProject(t)
 	path := filepath.Join(dir, "then.json")
 	if err := os.WriteFile(path, []byte(`{"steps":[{"at":5,"expect":".","op":"exists","then":[{"at":2,"key":"S"}]}]}`), 0o644); err != nil {
@@ -120,6 +125,7 @@ func TestInspectFollowsThen(t *testing.T) {
 }
 
 func TestParseThen(t *testing.T) {
+	t.Parallel()
 	s, err := parseScenario([]byte(`{"steps":[{"at":5,"expect":"A","op":"exists","within":10,"then":[{"at":7,"tap":"x","for":3}]}]}`))
 	if err != nil || s.Ticks != 25 || s.all[1].path != "steps[0].then[0]" {
 		t.Fatalf("%+v, %v", s, err)

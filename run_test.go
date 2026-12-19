@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,26 +14,26 @@ import (
 // recorder sets the test up to record on a hidden display. The --from
 // scenario plays the part of the person: its input reaches the window, and is
 // recorded, as a person's would be.
-func recorder(t *testing.T) (dir string, godot string) {
+// env is set for Godot only, as the tests run in parallel.
+func recorder(t *testing.T, env ...string) (dir string, godot string) {
 	t.Helper()
 	if _, err := exec.LookPath("godot"); err != nil {
 		t.Skip("godot not installed")
 	}
 	needScreen(t)
-	isTerminal = func() bool { return true }
-	t.Cleanup(func() { isTerminal = func() bool { return false } })
 	screen, err := startDisplay(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(screen.Close)
-	for _, v := range screen.env {
-		name, value, _ := strings.Cut(v, "=")
-		t.Setenv(name, value)
-	}
 	// The hidden display has no GPU, so the window uses the Compatibility renderer.
 	godot = filepath.Join(t.TempDir(), "godot")
-	script := "#!/bin/sh\nexec godot " + strings.Join(screen.args(), " ") + " \"$@\"\n"
+	script := "#!/bin/sh\n"
+	for _, v := range append(screen.env, env...) {
+		name, value, _ := strings.Cut(v, "=")
+		script += fmt.Sprintf("export %s='%s'\n", name, value)
+	}
+	script += "exec godot " + strings.Join(screen.args(), " ") + " \"$@\"\n"
 	if err := os.WriteFile(godot, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +58,7 @@ func writeFile(t *testing.T, dir, name, text string) string {
 }
 
 func TestRecordReplaysWhatWasPlayed(t *testing.T) {
+	t.Parallel()
 	dir, godot := recorder(t)
 	from := writeFile(t, dir, "from.json", `{"seed":3,"steps":[
 		{"at":5,"move":[300,200]},
@@ -91,6 +93,7 @@ func TestRecordReplaysWhatWasPlayed(t *testing.T) {
 }
 
 func TestRecordReportsAReplayThatDiffers(t *testing.T) {
+	t.Parallel()
 	dir, godot := recorder(t)
 	from := writeFile(t, dir, "from.json", `{"steps":[{"at":5,"key":"Right","for":20},{"at":40,"key":"Q"}]}`)
 	var rep SessionReport
@@ -101,9 +104,9 @@ func TestRecordReportsAReplayThatDiffers(t *testing.T) {
 }
 
 func TestRunKeepsSaves(t *testing.T) {
-	dir, godot := recorder(t)
+	t.Parallel()
 	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
+	dir, godot := recorder(t, "XDG_DATA_HOME="+data)
 	from := writeFile(t, dir, "from.json", `{"steps":[{"at":5,"key":"Right","for":20},{"at":40,"key":"Q"}]}`)
 	var rep SessionReport
 	cli(t, dir, true, &rep, "run", "--from", from, "--godot", godot)
@@ -120,6 +123,9 @@ func TestRunRefusesWhatItCannotDo(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "project.godot", "config_version=5\n")
 	writeFile(t, dir, "taken.json", "{}")
+	// Not parallel: it changes the environment and what TestMain set isTerminal to.
+	isTerminal = func() bool { return false }
+	defer func() { isTerminal = func() bool { return true } }()
 	t.Setenv("DISPLAY", ":0")
 	for want, args := range map[string][]string{
 		"exists":               {"--record", filepath.Join(dir, "taken.json")},
@@ -140,6 +146,7 @@ func TestRunRefusesWhatItCannotDo(t *testing.T) {
 }
 
 func TestMoveAndAxisSteps(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		`{"steps":[{"at":1,"move":[1]}]}`:                      "move takes [x, y]",
 		`{"steps":[{"at":1,"move":[1,2],"for":3}]}`:            "for applies to",
@@ -160,6 +167,7 @@ func TestMoveAndAxisSteps(t *testing.T) {
 }
 
 func TestRecordedFileIsReadable(t *testing.T) {
+	t.Parallel()
 	f := recordedFile{Seed: 4, Ticks: 9, Steps: []json.RawMessage{
 		json.RawMessage(`{"at":1,"key":"A","for":2}`), json.RawMessage(`{"at":3,"press":"a,b: \"c\""}`)}}
 	data, err := f.encode()
@@ -177,6 +185,7 @@ func TestRecordedFileIsReadable(t *testing.T) {
 }
 
 func TestGamepadAxesReachTheGame(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	var bound map[string]json.RawMessage
 	cli(t, dir, true, &bound, "input", "right", "stick:right")

@@ -12,6 +12,7 @@ import (
 // These cover what the first agent to use gdpilot on its own ran into.
 
 func TestAnchorPresetsLayOutAMenu(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	edit(t, dir, true, "menu.tscn", `[
 		{"set":".","values":{"anchors_preset":"Full Rect"}},
@@ -40,6 +41,7 @@ func TestAnchorPresetsLayOutAMenu(t *testing.T) {
 }
 
 func TestSceneEditRefusesValuesThatDoNotHold(t *testing.T) {
+	t.Parallel()
 	dir := project(t, map[string]string{"box.tscn": "[gd_scene format=3]\n\n[node name=\"Box\" type=\"VBoxContainer\"]\n\n[node name=\"Bar\" type=\"ProgressBar\" parent=\".\"]\n"})
 	for ops, want := range map[string]string{
 		`[{"set":"Bar","values":{"anchors_preset":8}}]`:                 "size_flags",
@@ -57,6 +59,7 @@ func TestSceneEditRefusesValuesThatDoNotHold(t *testing.T) {
 }
 
 func TestInputWaitsForCondition(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	path := filepath.Join(dir, "when.json")
 	write := func(text string) {
@@ -94,6 +97,7 @@ func TestInputWaitsForCondition(t *testing.T) {
 }
 
 func TestWhenNeedsALimit(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		`{"steps":[{"at":1,"when":"A:b","op":">","value":1,"tap":"x"}]}`:            "needs within",
 		`{"steps":[{"at":1,"when":"A:b","op":">","value":1,"within":5}]}`:           "exactly one",
@@ -107,6 +111,7 @@ func TestWhenNeedsALimit(t *testing.T) {
 }
 
 func TestInputBindings(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	var rep struct{ Actions map[string][]string }
 	var any map[string]json.RawMessage
@@ -129,6 +134,7 @@ func TestInputBindings(t *testing.T) {
 }
 
 func TestGamepadAndMouseReachTheGame(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	var any map[string]json.RawMessage
 	cli(t, dir, true, &any, "input", "jump", "pad:a", "mouse:right")
@@ -153,6 +159,7 @@ func TestGamepadAndMouseReachTheGame(t *testing.T) {
 }
 
 func TestEnterPressesTheFocusedButton(t *testing.T) {
+	t.Parallel()
 	dir := project(t, map[string]string{"menu.gd": "extends Control\nvar started := 0\nfunc _ready() -> void:\n\t$Start.grab_focus()\nfunc _on_start() -> void:\n\tstarted += 1\n"})
 	edit(t, dir, true, "menu.tscn", `[
 		{"set":".","values":{"script":"res://menu.gd"}},
@@ -181,6 +188,7 @@ func TestEnterPressesTheFocusedButton(t *testing.T) {
 
 // inspect drops expectations, which used to shift the step numbers and crash.
 func TestInspectScenarioMixingExpectAndWhen(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	path := filepath.Join(dir, "mixed.json")
 	if err := os.WriteFile(path, []byte(`{"steps":[
@@ -197,6 +205,7 @@ func TestInspectScenarioMixingExpectAndWhen(t *testing.T) {
 }
 
 func TestSetInputLeavesTheRestAlone(t *testing.T) {
+	t.Parallel()
 	const config = "; a comment with { and \"\nconfig_version=5\n\n[input]\n\na={\n\"x\": \"}\"\n}\nab={\n}\n\n[rendering]\n\nmethod=\"mobile\"\n"
 	for _, c := range []struct{ action, value, want string }{
 		{"a", "1", "; a comment with { and \"\nconfig_version=5\n\n[input]\n\na=1\nab={\n}\n\n[rendering]\n\nmethod=\"mobile\"\n"},
@@ -214,6 +223,7 @@ func TestSetInputLeavesTheRestAlone(t *testing.T) {
 }
 
 func TestChangedUIActionsAreListed(t *testing.T) {
+	t.Parallel()
 	dir := project(t, nil)
 	var listed struct{ Actions map[string][]string }
 	cli(t, dir, true, &listed, "input")
