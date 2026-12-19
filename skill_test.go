@@ -10,6 +10,7 @@ import (
 )
 
 func TestDocumentedExamplesAreValid(t *testing.T) {
+	t.Parallel()
 	block := regexp.MustCompile("(?s)```json\n(.*?)```")
 	for _, name := range []string{"README.md", "skills/gdpilot/SKILL.md"} {
 		data, err := os.ReadFile(name)
@@ -34,6 +35,7 @@ func TestDocumentedExamplesAreValid(t *testing.T) {
 }
 
 func TestSkillFollowsTheStandard(t *testing.T) {
+	t.Parallel()
 	text := string(skillSource)
 	description := regexp.MustCompile(`(?m)^description: (.*)$`).FindStringSubmatch(text)
 	if !strings.HasPrefix(text, "---\nname: gdpilot\n") || description == nil || len(description[1]) > 1024 {
@@ -45,6 +47,7 @@ func TestSkillFollowsTheStandard(t *testing.T) {
 }
 
 func TestSkillInstall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	install := func(extra ...string) error {
 		_, err := run(t.Context(), append([]string{"skill", "--install", "--project", dir}, extra...), &bytes.Buffer{}, &bytes.Buffer{})
@@ -92,6 +95,7 @@ func TestSkillInstall(t *testing.T) {
 }
 
 func TestSkillInstallFindsClaudeCode(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var out bytes.Buffer
 	if err := os.Mkdir(filepath.Join(dir, ".claude"), 0o755); err != nil {

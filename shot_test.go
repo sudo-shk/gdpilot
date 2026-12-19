@@ -39,6 +39,7 @@ func pngSize(t *testing.T, file string) (int, int) {
 }
 
 func TestScreenshots(t *testing.T) {
+	t.Parallel()
 	needScreen(t)
 	dir := project(t, nil)
 	// Collision shapes are not drawn, so the player needs something to see.
@@ -73,6 +74,7 @@ func TestScreenshots(t *testing.T) {
 }
 
 func TestShotNamesAndSeeds(t *testing.T) {
+	t.Parallel()
 	if _, err := parseScenario([]byte(`{"steps":[{"at":1,"shot":"a b"}]}`)); err == nil || !strings.Contains(err.Error(), "letters, digits") {
 		t.Errorf("%v", err)
 	}

@@ -7,7 +7,7 @@ This file is for changing gdpilot itself. To use gdpilot on a game, read `skills
 ```bash
 mise exec -- go build -o gdpilot .
 mise exec -- go vet . && mise exec -- gofmt -l .
-mise exec -- go test -count=1 .      # needs godot on PATH, about a minute
+mise exec -- go test -count=1 .      # needs godot on PATH; tests run in parallel
 ```
 
 ## Layout
@@ -18,6 +18,8 @@ mise exec -- go test -count=1 .      # needs godot on PATH, about a minute
 - `runner.gd`: runs inside the game as its main loop. Go passes it JSON and reads JSON back; change `protocolVersion` and `PROTOCOL` together.
 - `scene_edit.gd`: scene reading and editing. `input_map.gd`: key bindings. `docs.gd`: exports Godot's documentation.
 - `testdata/platformer`: the game the tests play. `testdata/bad`: scenarios that must fail.
+  Tests call `t.Parallel()`: never `t.Setenv` or change a global in one. A test that changes the
+  fixture works on `project(t, ...)`, a copy; one that only reads it uses `fixture(t)`.
 - `demo/`: the recording in the README. `vhs demo/demo.tape` makes it again; do that when the output it shows changes.
 
 ## Rules
