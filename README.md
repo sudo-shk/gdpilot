@@ -220,6 +220,8 @@ run ends when every step is settled.
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
 Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`).
 
+`==` compares numbers as numbers, also inside arrays and dictionaries, so `1` matches `1.0`.
+
 A run fails on a failed expectation, any engine or script error, a crash, a timeout or a bad exit.
 
 ## Screenshots

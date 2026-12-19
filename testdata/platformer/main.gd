@@ -12,6 +12,7 @@ var keys := 0
 var saves := 0
 var wall_clock := 0
 var model := Model.new()
+var profile := {"level": 2, "tags": [1, 2]}
 @export var drift := false
 
 

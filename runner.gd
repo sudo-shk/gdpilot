@@ -592,6 +592,14 @@ func _equal(a: Variant, b: Variant) -> bool:
 			if not _equal(a[i], b[i]):
 				return false
 		return true
+	# JSON numbers arrive as floats, so values are compared as above, not with ==.
+	if a is Dictionary and b is Dictionary:
+		if a.size() != b.size():
+			return false
+		for key: Variant in a:
+			if not b.has(key) or not _equal(a[key], b[key]):
+				return false
+		return true
 	return typeof(a) == typeof(b) and a == b
 
 

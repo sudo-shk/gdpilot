@@ -138,6 +138,7 @@ gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
 - Paths start below the current scene's root. The root itself is `.`, so its score is `.:score`.
   `/root/Name` reaches autoloads.
 - `value` is JSON: vectors are `[x, y]`. For anything else, `gdpilot inspect --node` shows how it is written.
+  Numbers compare as numbers, also inside arrays and dictionaries, so `1` matches `1.0`.
 - `move` (`[x, y]`) moves the mouse, and `axis` (`left_x`, `left_y`, `right_x`, `right_y`, `lt`, `rt`)
   moves a gamepad axis `to` a value from -1 to 1. Recordings use them.
 - `then` holds steps that start once an `expect` or `when` comes true, with `at` counted from that

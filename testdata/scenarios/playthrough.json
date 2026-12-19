@@ -17,6 +17,7 @@
     {"at": 190, "key": "K"},
     {"at": 195, "expect": ".:keys", "op": "==", "value": 1},
     {"at": 195, "expect": ".:saves", "op": "==", "value": 1},
+    {"at": 195, "expect": ".:profile", "op": "==", "value": {"level": 2, "tags": [1, 2]}},
     {"at": 195, "expect": "Enemy", "op": "missing"}
   ]
 }
