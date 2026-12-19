@@ -223,6 +223,8 @@ Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` 
 `==` compares numbers as numbers, also inside arrays and dictionaries, so `1` matches `1.0`.
 
 A run fails on a failed expectation, any engine or script error, a crash, a timeout or a bad exit.
+Each run may take `--timeout` (1 minute by default); raise it for a game slow to start, such as a 3D
+game compiling shaders on its first run.
 
 ## Screenshots
 

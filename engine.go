@@ -374,6 +374,8 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		res.Status, res.LogTail = "crashed", tail(out, 40)
 		if errors.Is(runErr, context.DeadlineExceeded) {
 			res.Status = "timeout"
+			// The runner writes its result only at the end, so ticks read 0 however far it got.
+			res.Warnings = append(res.Warnings, fmt.Sprintf("stopped after --timeout %s; the tick count is unknown, not 0. If the game is slow to start (shader compilation on a first run, big scenes), try --timeout 5m; if it hangs, the log below shows where", e.Timeout))
 		}
 		return res, nil
 	}

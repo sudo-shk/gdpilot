@@ -157,6 +157,8 @@ gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
   identical runs, and names what differs.
 - `gdpilot swarm tests/` runs every scenario in a folder in parallel, each with its own seed. Add
   `--seeds 1..20` to run each with many seeds instead. `play` takes folders too, and prints every run.
+- Each run may take `--timeout` (1 minute by default). A game slow to start, such as a 3D game
+  compiling shaders on its first run, needs more: `--timeout 5m`.
 - For long or repetitive scenarios, generate the JSON with a script.
 
 ## Let a person play

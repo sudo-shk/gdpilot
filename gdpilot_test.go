@@ -94,8 +94,12 @@ func TestWrongChecksExplainThemselves(t *testing.T) {
 }
 
 func TestHangTimesOut(t *testing.T) {
-	if r := report(t, false, "play", "testdata/bad/hang.json", "--timeout", "3s").Results[0]; r.Status != "timeout" {
+	r := report(t, false, "play", "testdata/bad/hang.json", "--timeout", "3s").Results[0]
+	if r.Status != "timeout" {
 		t.Fatalf("status %s", r.Status)
+	}
+	if len(r.Warnings) == 0 || !strings.Contains(r.Warnings[0], "--timeout 3s") {
+		t.Fatalf("no hint to raise --timeout: %q", r.Warnings)
 	}
 }
 
