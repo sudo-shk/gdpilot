@@ -218,13 +218,15 @@ run ends when every step is settled.
 | `expect_quit` | `true`: the game must quit, `within` that many ticks |
 
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
-Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`).
+Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`),
+`timeout` (such as `"5m"`, for a scenario that needs longer than `--timeout`).
 
 `==` compares numbers as numbers, also inside arrays and dictionaries, so `1` matches `1.0`.
 
 A run fails on a failed expectation, any engine or script error, a crash, a timeout or a bad exit.
-Each run may take `--timeout` (1 minute by default); raise it for a game slow to start, such as a 3D
-game compiling shaders on its first run.
+Each run may take `--timeout` (1 minute by default), or the scenario's `timeout` if that is longer.
+Raise it for a slow game, such as a 3D game compiling shaders on its first run. A run that times out
+reports the tick it had reached.
 
 ## Screenshots
 

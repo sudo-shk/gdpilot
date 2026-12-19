@@ -352,7 +352,7 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 			fmt.Fprintf(w, "      warning: %s\n", text)
 		}
 		printTrace(w, r.Trace, failed)
-		if len(r.Expects) == 0 && len(r.Errors) == 0 && r.LogTail != "" {
+		if failed < 0 && len(r.Errors) == 0 && r.LogTail != "" {
 			fmt.Fprintf(w, "%s\n", r.LogTail)
 		}
 	}

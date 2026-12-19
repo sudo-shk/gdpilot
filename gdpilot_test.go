@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,8 +99,39 @@ func TestHangTimesOut(t *testing.T) {
 	if r.Status != "timeout" {
 		t.Fatalf("status %s", r.Status)
 	}
-	if len(r.Warnings) == 0 || !strings.Contains(r.Warnings[0], "--timeout 3s") {
+	if len(r.Warnings) == 0 || !strings.Contains(r.Warnings[0], "stopped after 3s at about tick 0 of 20") {
 		t.Fatalf("no hint to raise --timeout: %q", r.Warnings)
+	}
+}
+
+func TestTimeoutSaysHowFarItGot(t *testing.T) {
+	r := report(t, false, "play", "testdata/bad/slow.json", "--timeout", "4s").Results[0]
+	if r.Status != "timeout" || r.Ticks < 10 || len(r.Expects) != 1 || !r.Expects[0].OK {
+		t.Fatalf("status %s at tick %d, expects %+v", r.Status, r.Ticks, r.Expects)
+	}
+	contains(t, strings.Join(r.Warnings, "\n"), fmt.Sprintf("at about tick %d of 600", r.Ticks), `"timeout": "5m"`)
+}
+
+func TestScenarioCanAskForMoreTime(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "slow.json")
+	if err := os.WriteFile(file, []byte(`{"scene":"res://slow.tscn","ticks":40,"timeout":"1m"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report(t, true, "play", file, "--timeout", "1s")
+	if _, err := parseScenario([]byte(`{"timeout":"5"}`)); err == nil || !strings.Contains(err.Error(), `"5m"`) {
+		t.Errorf("a timeout without a unit was accepted: %v", err)
+	}
+}
+
+func TestInspectShotSaysWhyItTimedOut(t *testing.T) {
+	if _, err := exec.LookPath("godot"); err != nil {
+		t.Skip("godot not installed")
+	}
+	shot := filepath.Join(t.TempDir(), "x.png")
+	_, err := run(t.Context(), []string{"inspect", "--project", "testdata/platformer", "--scene", "slow.tscn",
+		"--at", "600", "--shot", shot, "--timeout", "3s"}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--timeout 5m") {
+		t.Fatalf("got %v", err)
 	}
 }
 

@@ -2,9 +2,10 @@ extends SceneTree
 ## gdpilot in-game runner. Injected with --script; never copied into a project.
 ## Reads a scenario from $GDPILOT_SCENARIO, writes a result to $GDPILOT_RESULT.
 
-const PROTOCOL := 2
+const PROTOCOL := 3
 const MAX_DEPTH := 8
 const MAX_ERRORS := 500
+const PROGRESS_MSEC := 1000  # how often a headless run leaves its progress behind
 
 
 class ErrorLog extends Logger:
@@ -62,6 +63,7 @@ var property_cache: Dictionary = {}
 var hashing := false
 var seen: Dictionary = {}
 var written := false
+var progress_msec := 0  # when the progress was last written
 var status := "quit_early"
 var mouse_at: Variant = null  # where the last input put the mouse
 var mouse_buttons := 0  # the mask of mouse buttons inputs hold down
@@ -464,6 +466,11 @@ func _physics_process(_delta: float) -> bool:
 	events.erase(tick)
 	if live and tick % (2 * Engine.physics_ticks_per_second) == 0:
 		_write("running")  # what is kept if the game crashes or is killed
+	elif not live and (tick == 0 or Time.get_ticks_msec() - progress_msec >= PROGRESS_MSEC):
+		# By wall time, so fast runs barely pay for it, and a run that is killed shows how far
+		# it got. Without the one at tick 0, the game never finished loading.
+		progress_msec = Time.get_ticks_msec()
+		_write("running")
 	tick += 1
 	return false
 

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Scenario is a scripted playtest. Ticks are physics ticks, counted from 0.
@@ -25,10 +26,12 @@ type Scenario struct {
 	HashEvery   int      `json:"hash_every"`
 	AllowErrors []string `json:"allow_errors,omitempty"`
 	IgnoreState []string `json:"ignore_state,omitempty"`
+	Timeout     string   `json:"timeout,omitempty"`
 
-	autoEnd bool    // no ticks given: stop when every step is settled
-	shots   bool    // some step takes a screenshot, so the game must render
-	all     []*Step // every step, nested ones included, by Index
+	timeout time.Duration // the wall-clock limit this scenario needs, if more than --timeout
+	autoEnd bool          // no ticks given: stop when every step is settled
+	shots   bool          // some step takes a screenshot, so the game must render
+	all     []*Step       // every step, nested ones included, by Index
 }
 
 // Step is one input or one expectation; exactly one of the kinds is set.
@@ -82,6 +85,12 @@ func parseScenario(data []byte) (*Scenario, error) {
 	}
 	if s.Ticks < 0 || s.HashEvery < 0 || s.WatchEvery < 0 {
 		return nil, errors.New("ticks, hash_every and watch_every must not be negative")
+	}
+	if s.Timeout != "" {
+		var err error
+		if s.timeout, err = time.ParseDuration(s.Timeout); err != nil || s.timeout <= 0 {
+			return nil, fmt.Errorf("timeout %q is not a duration; write it like \"90s\" or \"5m\"", s.Timeout)
+		}
 	}
 	s.autoEnd = s.Ticks == 0
 	end, err := s.prepare(s.Steps, "steps", s.Ticks)

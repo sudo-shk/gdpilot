@@ -22,12 +22,13 @@ type InspectRequest struct {
 }
 
 type InspectReport struct {
-	OK     bool          `json:"ok"`
-	Status string        `json:"status"`
-	Tick   int           `json:"tick"`
-	Errors []EngineError `json:"errors"`
-	View   *View         `json:"view,omitempty"`
-	Log    string        `json:"log_tail,omitempty"`
+	OK       bool          `json:"ok"`
+	Status   string        `json:"status"`
+	Tick     int           `json:"tick"`
+	Errors   []EngineError `json:"errors"`
+	View     *View         `json:"view,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
+	Log      string        `json:"log_tail,omitempty"`
 }
 
 type View struct {
@@ -130,15 +131,17 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 		return false, err
 	}
 	if *shot != "" {
-		if len(r.Shots) == 0 {
-			return false, fmt.Errorf("no screenshot was taken: the run ended with %s", r.Status)
+		// The scenario's own shot steps may have saved files too.
+		i := slices.IndexFunc(r.Shots, func(f string) bool { return filepath.Base(f) == "inspect.png" })
+		if i < 0 {
+			return false, fmt.Errorf("no screenshot was taken: the run ended with %s%s", r.Status, strings.Join(append([]string{""}, r.Warnings...), "\n"))
 		}
-		if err := moveFile(r.Shots[0], *shot); err != nil {
+		if err := moveFile(r.Shots[i], *shot); err != nil {
 			return false, err
 		}
 	}
 	// A step that failed on the way does not make the view wrong.
-	rep := &InspectReport{OK: r.Status == "completed" && len(r.Errors) == 0 && r.Dropped == 0, Status: r.Status, Tick: r.Ticks, Errors: r.Errors}
+	rep := &InspectReport{OK: r.Status == "completed" && len(r.Errors) == 0 && r.Dropped == 0, Status: r.Status, Tick: r.Ticks, Errors: r.Errors, Warnings: r.Warnings}
 	if r.Status == "completed" {
 		rep.View = &View{}
 		if err := json.Unmarshal(r.view, rep.View); err != nil {
@@ -158,6 +161,9 @@ func runInspect(ctx context.Context, c *common, args []string) (bool, error) {
 func printInspect(w io.Writer, rep *InspectReport, find string) {
 	for _, x := range rep.Errors {
 		fmt.Fprintf(w, "%s at tick %d: %s%s\n", x.Kind, x.Tick, x.Message, at(x.At))
+	}
+	for _, text := range rep.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", text)
 	}
 	v := rep.View
 	switch {

@@ -68,7 +68,7 @@ func find(rep CheckReport, phase, at, message string) bool {
 func TestCheckPassesCleanProject(t *testing.T) {
 	var rep CheckReport
 	cli(t, project(t, nil), true, &rep, "check")
-	if rep.Files != 8 || !rep.Booted {
+	if rep.Files != 10 || !rep.Booted {
 		t.Fatalf("%+v", rep)
 	}
 }

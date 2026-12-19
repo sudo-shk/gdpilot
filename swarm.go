@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -111,7 +112,14 @@ feed:
 
 // findDrift compares state hashes and, on a mismatch, replays twice with a full
 // state dump to name the values that differ.
-func findDrift(ctx context.Context, e *Engine, job Job, runs []*Result) (*Drift, error) {
+func findDrift(ctx context.Context, e *Engine, job Job, all []*Result) (*Drift, error) {
+	// A run cut short by a timeout or a crash has fewer hashes, which is not drift.
+	runs := slices.DeleteFunc(slices.Clone(all), func(r *Result) bool {
+		return r.Status == "timeout" || r.Status == "crashed"
+	})
+	if len(runs) < 2 {
+		return nil, nil
+	}
 	at := -1
 	for _, r := range runs[1:] {
 		if i := firstDifference(runs[0].hashes, r.hashes); i >= 0 && (at < 0 || i < at) {

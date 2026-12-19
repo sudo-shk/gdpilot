@@ -1,0 +1,1 @@
+{"scene":"res://slow.tscn","ticks":600,"steps":[{"at":5,"expect":".:ticks","op":">","value":0}]}

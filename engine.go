@@ -28,7 +28,7 @@ var sceneEditSource []byte
 //go:embed input_map.gd
 var inputMapSource []byte
 
-const protocolVersion = 2
+const protocolVersion = 3
 
 // Engine runs scenarios against one Godot project.
 type Engine struct {
@@ -360,7 +360,8 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		}
 		mode, env = e.screen.args(), e.screen.env
 	}
-	l, err := e.launch(ctx, e.Timeout, s, opts, mode, env)
+	timeout := max(e.Timeout, s.timeout)
+	l, err := e.launch(ctx, timeout, s, opts, mode, env)
 	if err != nil {
 		return nil, err
 	}
@@ -370,27 +371,38 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, ctx.Err()
 	}
+	timedOut := errors.Is(runErr, context.DeadlineExceeded)
 	if l.wire == nil {
 		res.Status, res.LogTail = "crashed", tail(out, 40)
-		if errors.Is(runErr, context.DeadlineExceeded) {
+		if timedOut {
 			res.Status = "timeout"
-			// The runner writes its result only at the end, so ticks read 0 however far it got.
-			res.Warnings = append(res.Warnings, fmt.Sprintf("stopped after --timeout %s; the tick count is unknown, not 0. If the game is slow to start (shader compilation on a first run, big scenes), try --timeout 5m; if it hangs, the log below shows where", e.Timeout))
+			res.Warnings = append(res.Warnings, fmt.Sprintf("stopped after %s before its first tick, while the game was loading its scene or running _ready. If it is just slow (big scenes, shader compilation on a first run), add --timeout 5m or \"timeout\": \"5m\" to the scenario", timeout))
 		}
 		return res, nil
 	}
 	wire := *l.wire
+	// A run cut short leaves the progress it wrote last, marked running.
+	cut := wire.Status == "running"
 	res.Status, res.Ticks, res.Dropped = wire.Status, wire.Ticks, wire.Dropped
 	res.Trace, res.hashes, res.dump = wire.Trace, wire.Hashes, wire.Dump
 	res.view, res.edit, res.Shots = wire.Inspect, wire.Edit, wire.Shots
 	for _, path := range s.Watch {
-		if !slices.ContainsFunc(wire.Trace, func(x Sample) bool { v, ok := x.Values[path]; return ok && string(v) != "null" }) {
+		if !cut && !slices.ContainsFunc(wire.Trace, func(x Sample) bool { v, ok := x.Values[path]; return ok && string(v) != "null" }) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("watched %q was never found: either the game never reached that scene, or the path is wrong (the scene's root is \".\", so .:score)", path))
 		}
 	}
 	res.Speedup = float64(wire.Ticks) / float64(e.tps) / wall.Seconds()
 	res.OK = (wire.Status == "completed" || wire.Status == "quit_as_expected") && wire.Dropped == 0
-	if runErr != nil {
+	switch {
+	case timedOut:
+		res.OK, res.Status = false, "timeout"
+		res.Warnings = append(res.Warnings, fmt.Sprintf("stopped after %s at about tick %d of %d. If the game is just slow (shader compilation on a first run, big scenes), add --timeout 5m or \"timeout\": \"5m\" to the scenario. If it is stuck, gdpilot inspect SCENARIO --at %d shows it just before", timeout, wire.Ticks, s.Ticks, wire.Ticks))
+	case cut:
+		res.OK, res.Status = false, "crashed"
+		if runErr != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("the game ended at about tick %d without finishing the run: %v", wire.Ticks, runErr))
+		}
+	case runErr != nil:
 		// The scenario finished but the process did not exit cleanly.
 		res.OK, res.Status = false, "bad_exit: "+runErr.Error()
 	}
