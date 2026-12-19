@@ -41,8 +41,10 @@ gdpilot skill --install                         # writes .agents/skills/gdpilot/
 ```
 
 This teaches a coding agent when and how to use gdpilot, in the open
-[Agent Skills](https://agentskills.io) format. If your agent reads another folder, add `--dir FOLDER`.
-Run it again after upgrading; `--force` replaces an older copy.
+[Agent Skills](https://agentskills.io) format. If the project has a `.claude` folder, it also
+writes `.claude/skills/gdpilot/SKILL.md` for Claude Code. If your agent reads another folder, add
+`--dir FOLDER`; repeat it, or separate folders with commas, to write several copies.
+Run it again after upgrading; `--force` replaces older copies. If any copy differs, none is written.
 
 ## Use
 

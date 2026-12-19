@@ -68,4 +68,41 @@ func TestSkillInstall(t *testing.T) {
 	if err := install("--dir", "other"); err != nil || read(t, dir, "other/gdpilot/SKILL.md") == "" {
 		t.Error(err)
 	}
+	if err := install("--dir", "a,b", "--dir", "c"); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"a", "b", "c"} {
+		if read(t, dir, d+"/gdpilot/SKILL.md") == "" {
+			t.Errorf("not installed in %s", d)
+		}
+	}
+	// An edited copy stops the whole install, so no copy is left newer than another.
+	if err := os.WriteFile(filepath.Join(dir, "b/gdpilot/SKILL.md"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a/gdpilot/SKILL.md"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := install("--dir", "a,b"); err == nil || read(t, dir, "a/gdpilot/SKILL.md") != "old" {
+		t.Errorf("wrote a copy although another differs: %v", err)
+	}
+	if err := install("--dir", "a,b", "--force"); err != nil || read(t, dir, "b/gdpilot/SKILL.md") == "mine" {
+		t.Errorf("not replaced: %v", err)
+	}
+}
+
+func TestSkillInstallFindsClaudeCode(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := os.Mkdir(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t.Context(), []string{"skill", "--install", "--project", dir}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{".agents/skills", ".claude/skills"} {
+		if read(t, dir, d+"/gdpilot/SKILL.md") == "" || !strings.Contains(out.String(), filepath.Join(d, "gdpilot")) {
+			t.Errorf("not installed in %s:\n%s", d, out.String())
+		}
+	}
 }
