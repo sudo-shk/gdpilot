@@ -30,6 +30,10 @@ var inputMapSource []byte
 
 const protocolVersion = 3
 
+// setFailed starts the runner's message when a set does not work. allow_errors
+// cannot hide it: the run would not have tested what the scenario says.
+const setFailed = "gdpilot: cannot set "
+
 // Engine runs scenarios against one Godot project.
 type Engine struct {
 	Godot   string
@@ -85,6 +89,7 @@ type Result struct {
 	Dropped  int            `json:"errors_dropped,omitempty"`
 	Trace    []Sample       `json:"trace,omitempty"`
 	Warnings []string       `json:"warnings,omitempty"`
+	Set      []string       `json:"set,omitempty"` // what the scenario set, rather than reached by playing
 	Shots    []string       `json:"shots,omitempty"`
 	LogTail  string         `json:"log_tail,omitempty"`
 
@@ -366,7 +371,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		return nil, err
 	}
 	out, runErr, wall := l.out, l.runErr, l.wall
-	res := &Result{Scenario: name, Seed: s.Seed, WallMS: wall.Milliseconds(),
+	res := &Result{Scenario: name, Seed: s.Seed, WallMS: wall.Milliseconds(), Set: s.changes(),
 		Expects: []ExpectResult{}, Errors: []EngineError{}}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, ctx.Err()
@@ -422,7 +427,7 @@ func (e *Engine) Run(ctx context.Context, name string, s *Scenario, opts RunOpti
 		return nil, err
 	}
 	for _, x := range wire.Errors {
-		if x.Kind == "warning" || matchesAny(allowed, x.Message) {
+		if x.Kind == "warning" || matchesAny(allowed, x.Message) && !strings.HasPrefix(x.Message, setFailed) {
 			continue
 		}
 		res.OK = false
@@ -440,11 +445,7 @@ func (s Step) describe() string {
 		text = s.input() + " when " + text
 	}
 	if len(s.Value) > 0 {
-		var value bytes.Buffer
-		if json.Compact(&value, s.Value) != nil {
-			value.Write(s.Value)
-		}
-		text += " " + value.String()
+		text += " " + compact(s.Value)
 	}
 	if s.Quit {
 		text = "the game quits"

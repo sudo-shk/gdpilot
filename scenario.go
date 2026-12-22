@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +28,10 @@ type Scenario struct {
 	AllowErrors []string `json:"allow_errors,omitempty"`
 	IgnoreState []string `json:"ignore_state,omitempty"`
 	Timeout     string   `json:"timeout,omitempty"`
+	// Set gives nodes other values before the scene's _ready, as Node:property.
+	Set map[string]json.RawMessage `json:"set,omitempty"`
+	// DrawAll renders every frame of a run with screenshots, not only those they need.
+	DrawAll bool `json:"draw_every_frame,omitempty"`
 
 	timeout time.Duration // the wall-clock limit this scenario needs, if more than --timeout
 	autoEnd bool          // no ticks given: stop when every step is settled
@@ -51,6 +56,7 @@ type Step struct {
 	When    string          `json:"when,omitempty"`
 	Quit    bool            `json:"expect_quit,omitempty"`
 	Shot    string          `json:"shot,omitempty"`
+	Set     string          `json:"set,omitempty"`
 	Op      string          `json:"op,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
 	Within  int             `json:"within,omitempty"`
@@ -90,6 +96,11 @@ func parseScenario(data []byte) (*Scenario, error) {
 		var err error
 		if s.timeout, err = time.ParseDuration(s.Timeout); err != nil || s.timeout <= 0 {
 			return nil, fmt.Errorf("timeout %q is not a duration; write it like \"90s\" or \"5m\"", s.Timeout)
+		}
+	}
+	for target := range s.Set {
+		if err := validateSet(target); err != nil {
+			return nil, err
 		}
 	}
 	s.autoEnd = s.Ticks == 0
@@ -189,16 +200,45 @@ func (s *Step) validateTest(target string) error {
 	return nil
 }
 
+func validateSet(target string) error {
+	if node, property, _ := strings.Cut(target, ":"); node == "" || property == "" {
+		return fmt.Errorf("set %q needs a node and a property, like Player:health; the scene's root is \".\"", target)
+	}
+	return nil
+}
+
+// changes lists what the scenario sets, which playing did not reach.
+func (s *Scenario) changes() []string {
+	var out []string
+	for _, target := range slices.Sorted(maps.Keys(s.Set)) {
+		out = append(out, target+" = "+compact(s.Set[target])+" at the start")
+	}
+	for _, step := range s.all {
+		if step.Set != "" {
+			out = append(out, step.Set+" = "+compact(step.Value)+" in "+step.path)
+		}
+	}
+	return out
+}
+
+func compact(raw json.RawMessage) string {
+	var out bytes.Buffer
+	if json.Compact(&out, raw) != nil {
+		return string(raw)
+	}
+	return out.String()
+}
+
 // validate checks one step, fills defaults and returns the last tick it needs.
 func (s *Step) validate() (int, error) {
 	kinds := 0
-	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Move != nil, s.Axis != "", s.Expect != "", s.Quit, s.Shot != ""} {
+	for _, set := range []bool{s.Press != "", s.Release != "", s.Tap != "", s.Key != "", len(s.Click) > 0, s.Move != nil, s.Axis != "", s.Expect != "", s.Quit, s.Shot != "", s.Set != ""} {
 		if set {
 			kinds++
 		}
 	}
 	if kinds != 1 {
-		return 0, errors.New("needs exactly one of press, release, tap, key, click, move, axis, expect, expect_quit, shot")
+		return 0, errors.New("needs exactly one of press, release, tap, key, click, move, axis, set, expect, expect_quit, shot")
 	}
 	if s.By != nil && s.Move == nil {
 		return 0, errors.New("by belongs on a move")
@@ -220,6 +260,15 @@ func (s *Step) validate() (int, error) {
 			return 0, errors.New("shot takes only at")
 		}
 		return s.At + 1, nil // it is saved after that tick is drawn
+	}
+	if s.Set != "" {
+		if s.For != 0 || s.When != "" || s.Op != "" || s.Within != 0 {
+			return 0, errors.New("set takes only at and value; to wait for a condition, put it in the then of an expect")
+		}
+		if len(s.Value) == 0 {
+			return 0, errors.New("set needs a value")
+		}
+		return s.At + 1, validateSet(s.Set) // it happens during that tick
 	}
 	if s.Quit {
 		if s.For != 0 || s.When != "" || s.Op != "" || len(s.Value) > 0 {

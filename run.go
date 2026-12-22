@@ -177,6 +177,14 @@ func (e *Engine) Session(ctx context.Context, s *Scenario, record bool) (*Sessio
 	switch {
 	case l.wire != nil && l.wire.Status == "scene_failed":
 		return nil, nil, fmt.Errorf("could not load the scene %q; check the path, or run gdpilot check", s.Scene)
+	case l.wire != nil && l.wire.Status == "set_failed":
+		var why []string
+		for _, x := range l.wire.Errors {
+			if strings.HasPrefix(x.Message, setFailed) {
+				why = append(why, strings.TrimPrefix(x.Message, "gdpilot: "))
+			}
+		}
+		return nil, nil, errors.New(strings.Join(why, "; "))
 	case l.wire == nil && errors.Is(ctx.Err(), context.Canceled):
 		return nil, nil, errors.New("stopped before the game started")
 	case l.wire == nil:
@@ -199,7 +207,7 @@ func (e *Engine) Session(ctx context.Context, s *Scenario, record bool) (*Sessio
 		return nil, nil, err
 	}
 	for _, x := range wire.Errors {
-		if x.Kind != "warning" && !matchesAny(allowed, x.Message) {
+		if x.Kind != "warning" && (!matchesAny(allowed, x.Message) || strings.HasPrefix(x.Message, setFailed)) {
 			rep.Errors = append(rep.Errors, x)
 		}
 	}
@@ -229,7 +237,7 @@ func (e *Engine) Session(ctx context.Context, s *Scenario, record bool) (*Sessio
 		steps = append(steps, json.RawMessage(fmt.Sprintf(`{"at":%d,"expect_quit":true,"within":1}`, max(0, wire.Ticks-1))))
 		ticks = 0
 	}
-	file := recordedFile{Scene: s.Scene, Seed: s.Seed, Ticks: ticks, AllowErrors: s.AllowErrors, IgnoreState: s.IgnoreState, Steps: steps}
+	file := recordedFile{Scene: s.Scene, Seed: s.Seed, Ticks: ticks, AllowErrors: s.AllowErrors, IgnoreState: s.IgnoreState, Set: s.Set, Steps: steps}
 	if s.HashEvery != 10 {
 		file.HashEvery = s.HashEvery
 	}
@@ -285,13 +293,14 @@ func (e *Engine) checkReplay(ctx context.Context, name string, s *Scenario, sess
 
 // recordedFile is a recording as written to disk: a plain scenario.
 type recordedFile struct {
-	Scene       string            `json:"scene,omitempty"`
-	Seed        int64             `json:"seed"`
-	Ticks       int               `json:"ticks,omitempty"`
-	HashEvery   int               `json:"hash_every,omitempty"`
-	AllowErrors []string          `json:"allow_errors,omitempty"`
-	IgnoreState []string          `json:"ignore_state,omitempty"`
-	Steps       []json.RawMessage `json:"steps,omitempty"` // written by encode
+	Scene       string                     `json:"scene,omitempty"`
+	Seed        int64                      `json:"seed"`
+	Ticks       int                        `json:"ticks,omitempty"`
+	HashEvery   int                        `json:"hash_every,omitempty"`
+	AllowErrors []string                   `json:"allow_errors,omitempty"`
+	IgnoreState []string                   `json:"ignore_state,omitempty"`
+	Set         map[string]json.RawMessage `json:"set,omitempty"`
+	Steps       []json.RawMessage          `json:"steps,omitempty"` // written by encode
 }
 
 // encode writes one step per line, so a person or an agent can read and edit it.
