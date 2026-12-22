@@ -73,6 +73,65 @@ func TestScreenshots(t *testing.T) {
 	}
 }
 
+const painter = `extends Node2D
+var ticks := 0
+var drawn := 0
+var on_screen := false
+func _ready() -> void:
+	var rect := ColorRect.new()
+	rect.size = Vector2(300, 300)
+	rect.material = ShaderMaterial.new()
+	rect.material.shader = Shader.new()
+	rect.material.shader.code = "shader_type canvas_item; void fragment() { COLOR = vec4(fract(TIME * 0.1), 0.0, 0.0, 1.0); }"
+	add_child(rect)
+	if FileAccess.file_exists("res://notify"):
+		var notifier := VisibleOnScreenNotifier2D.new()
+		notifier.position = Vector2(50, 50)
+		notifier.screen_entered.connect(func() -> void: on_screen = true)
+		add_child(notifier)
+func _physics_process(_delta: float) -> void:
+	ticks += 1
+	drawn = Engine.get_frames_drawn()
+	position.x = ticks
+`
+
+// Only the frames that a shot needs are drawn, and the pictures stay the same.
+func TestShotsSkipOtherFrames(t *testing.T) {
+	t.Parallel()
+	needScreen(t)
+	dir := project(t, map[string]string{
+		"main.gd":   painter,
+		"main.tscn": "[gd_scene format=3]\n\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n\n[node name=\"Main\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n",
+	})
+	shoot := func(all, drawn string) []string {
+		return playText(t, dir, true, `{"draw_every_frame":`+all+`,"steps":[
+			{"at":0,"shot":"first"},
+			{"at":200,"shot":"a"},
+			{"at":200,"shot":"b"},
+			{"at":250,"expect":".:ticks","op":">=","value":300,"within":100,"then":[{"at":0,"shot":"late"}]},
+			{"at":310,"expect":".:drawn","op":"`+drawn+`","value":100}
+		]}`, "--shots", filepath.Join(t.TempDir(), "out")).Shots
+	}
+	few, all := shoot("false", "<"), shoot("true", ">")
+	if len(few) != 4 || len(all) != 4 {
+		t.Fatalf("%v %v", few, all)
+	}
+	for i := range few {
+		a, _ := os.ReadFile(few[i])
+		b, _ := os.ReadFile(all[i])
+		if len(a) == 0 || string(a) != string(b) {
+			t.Errorf("%s differs from the one taken while drawing every frame", filepath.Base(few[i]))
+		}
+	}
+	// A screen notifier can change the game, and works only while frames are drawn.
+	writeFile(t, dir, "notify", "")
+	playText(t, dir, true, `{"steps":[
+		{"at":20,"expect":".:on_screen","op":"==","value":true},
+		{"at":200,"expect":".:drawn","op":">","value":100},
+		{"at":201,"shot":"end"}
+	]}`, "--shots", filepath.Join(t.TempDir(), "out"))
+}
+
 func TestShotNamesAndSeeds(t *testing.T) {
 	t.Parallel()
 	if _, err := parseScenario([]byte(`{"steps":[{"at":1,"shot":"a b"}]}`)); err == nil || !strings.Contains(err.Error(), "letters, digits") {

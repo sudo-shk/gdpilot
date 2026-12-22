@@ -309,11 +309,13 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 	passed := map[string]int{}
 	var order []string
 	shotsOf := map[string][]string{}
+	setIn := map[string][]string{}
 	for _, r := range rep.Results {
 		if r.OK && summarize {
 			if passed[r.Scenario]++; passed[r.Scenario] == 1 {
 				order = append(order, r.Scenario)
 			}
+			setIn[r.Scenario] = r.Set
 			shotsOf[r.Scenario] = append(shotsOf[r.Scenario], r.Shots...)
 			continue
 		}
@@ -324,6 +326,9 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 		fmt.Fprintf(w, "%s  %s  seed %d  %d ticks in %dms  %s\n", word, r.Scenario, r.Seed, r.Ticks, r.WallMS, r.Status)
 		for _, file := range r.Shots {
 			fmt.Fprintf(w, "      shot %s\n", file)
+		}
+		if len(r.Set) > 0 {
+			fmt.Fprintf(w, "      set by the scenario, not reached by playing: %s\n", strings.Join(r.Set, ", "))
 		}
 		if r.OK {
 			for _, text := range r.Warnings {
@@ -358,6 +363,9 @@ func printReport(w io.Writer, rep *Report, summarize bool) {
 	}
 	for _, name := range order {
 		fmt.Fprintf(w, "PASS  %s  %d runs\n", name, passed[name])
+		if len(setIn[name]) > 0 {
+			fmt.Fprintf(w, "      set by the scenario, not reached by playing: %s\n", strings.Join(setIn[name], ", "))
+		}
 		for _, file := range shotsOf[name] {
 			fmt.Fprintf(w, "      shot %s\n", file)
 		}

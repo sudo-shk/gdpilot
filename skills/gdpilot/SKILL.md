@@ -146,6 +146,10 @@ gdpilot inspect --shot menu.png        # also save a screenshot, then look at it
 - `{"at": 60, "shot": "level1"}` saves `shots/<scenario>-level1.png` (set the folder with `--shots`).
   Look at every new screen and after visual changes: positions and sizes alone do not show overlap,
   unreadable colors or something drawn in the wrong place.
+- `"set": {"Bot:skill": "weak", "/root/Game:level": 7}` beside `steps` changes values before `_ready`, and the
+  step `{"at": 100, "set": "/root/Game:coins", "value": 500}` changes one later. Values are written as in
+  scene edits. Such a run does not prove that playing can reach that state.
+- If a screenshot misses an effect that builds up over frames, add `"draw_every_frame": true` to the scenario.
 - `{"at": 5, "click": "text:Quit"}, {"at": 5, "expect_quit": true, "within": 30}` checks that the game quits.
 - A run ends as soon as every step is settled, so a generous `within` costs nothing when things work.
   Set `"ticks"` to run for an exact time.

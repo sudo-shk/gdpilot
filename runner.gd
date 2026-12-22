@@ -1,3 +1,6 @@
+# The project's warning settings apply here too, and may turn warnings into errors.
+@warning_ignore_start("untyped_declaration", "inferred_declaration", "unsafe_property_access", "unsafe_method_access",
+		"unsafe_cast", "unsafe_call_argument", "return_value_discarded", "integer_division")
 extends SceneTree
 ## gdpilot in-game runner. Injected with --script; never copied into a project.
 ## Reads a scenario from $GDPILOT_SCENARIO, writes a result to $GDPILOT_RESULT.
@@ -5,6 +8,7 @@ extends SceneTree
 const PROTOCOL := 3
 const MAX_DEPTH := 8
 const MAX_ERRORS := 500
+const WARM_UP_FRAMES := 10  # drawn before a screenshot when frames were skipped
 const PROGRESS_MSEC := 1000  # how often a headless run leaves its progress behind
 
 
@@ -80,6 +84,12 @@ var recorded_mouse: Variant = null  # where the recorded input left the mouse
 var closed := false  # the player closed the window
 var started_usec := 0
 var input_names: GDScript
+var setter: RefCounted  # scene_edit.gd, once something is set
+
+# Rendered runs draw only the frames that something needs, which is much faster.
+var lazy := false
+var draw_nodes := 0  # nodes in the tree that only work while frames are drawn
+var undrawn := 0  # frames skipped since the last one drawn
 
 const AXES := {JOY_AXIS_LEFT_X: "left_x", JOY_AXIS_LEFT_Y: "left_y", JOY_AXIS_RIGHT_X: "right_x",
 		JOY_AXIS_RIGHT_Y: "right_y", JOY_AXIS_TRIGGER_LEFT: "lt", JOY_AXIS_TRIGGER_RIGHT: "rt"}
@@ -131,7 +141,18 @@ func _initialize() -> void:
 		root.close_requested.connect(func() -> void: closed = true)
 	if recording:
 		_start_recording()
+	if not live and DisplayServer.get_name() != "headless" and not scenario.get("draw_every_frame", false):
+		lazy = true
+		for node: Node in root.find_children("*", "", true, false):
+			_count_draw_node(node, 1)
+		node_added.connect(_count_draw_node.bind(1))
+		node_removed.connect(_count_draw_node.bind(-1))
 	var scene := packed.instantiate()
+	if not _set_at_start(scene):
+		_finish("set_failed")
+		scene.free()
+		quit()
+		return
 	root.add_child(scene)
 	current_scene = scene
 	for step: Dictionary in scenario.get("steps", []):
@@ -287,6 +308,8 @@ func _schedule(step: Dictionary) -> void:
 		_on(at, _move.bind(Vector2(step.move[0], step.move[1]), step.get("by")))
 	elif step.has("axis"):
 		_on(at, _axis.bind(step.axis, float(step.to)))
+	elif step.has("set"):
+		_on(at, _set_now.bind(step.set, step.get("value")))
 	elif step.has("shot"):
 		shots_pending += 1
 		_on(at, _shot.bind(step.shot))
@@ -294,6 +317,7 @@ func _schedule(step: Dictionary) -> void:
 
 ## Saves the frame drawn after this tick, which shows the state the tick left.
 func _shot(name: String) -> void:
+	_catch_up()
 	RenderingServer.frame_post_draw.connect(func() -> void:
 		shots_pending -= 1
 		var prefix: String = scenario.get("shot_prefix", "")
@@ -305,6 +329,77 @@ func _shot(name: String) -> void:
 			push_error("gdpilot: could not save %s: %s" % [file, error_string(error)])
 		else:
 			shots.append(file), CONNECT_ONE_SHOT)
+
+
+## GPU particles advance with every drawn frame, and screen notifiers fire, and
+## can change the game, only when one is drawn.
+func _count_draw_node(node: Node, by: int) -> void:
+	if (node is GPUParticles2D or node is GPUParticles3D
+			or node is VisibleOnScreenNotifier2D or node is VisibleOnScreenNotifier3D):
+		draw_nodes += by
+
+
+## Runs after this tick's steps. A shot, or a game that awaits frame_post_draw,
+## is connected to it by now.
+func _choose_drawing() -> void:
+	if draw_nodes > 0:
+		_catch_up()
+	var needed := draw_nodes > 0 or RenderingServer.frame_post_draw.has_connections()
+	RenderingServer.render_loop_enabled = needed
+	undrawn = 0 if needed else undrawn + 1
+
+
+## Draws a few frames unseen after a pause: shaders get the TIME they missed, and
+## sub-viewports, skies and reflections, which update over several frames, settle.
+func _catch_up() -> void:
+	if undrawn == 0:
+		return
+	var missed := undrawn / float(Engine.physics_ticks_per_second)
+	undrawn = 0
+	for i in WARM_UP_FRAMES:
+		RenderingServer.force_draw(false, missed if i == 0 else 0.0)
+
+
+## Runs before the scene, and the autoloads, enter the tree and get _ready.
+func _set_at_start(scene: Node) -> bool:
+	var values: Dictionary = scenario.get("set", {})
+	var by_node := {}
+	for target: String in values:
+		by_node.get_or_add(target.get_slice(":", 0), {})[target.split(":", true, 1)[1]] = values[target]
+	var ok := true
+	for path: String in by_node:
+		# Absolute paths need a tree to look in; root is not in one yet.
+		var node := scene.get_node_or_null(path) if not path.begins_with("/") else (
+				root.get_node_or_null(path.trim_prefix("/root/")) if path.begins_with("/root/") else null)
+		if not _give(path, node, by_node[path], scene, " at the start; for a node made later, use a set step"):
+			ok = false
+	return ok
+
+
+func _set_now(target: String, value: Variant) -> void:
+	var path := target.get_slice(":", 0)
+	if recording:
+		recorded.append({"at": tick, "set": target, "value": value})
+	_give(path, _node(path), {target.split(":", true, 1)[1]: value}, current_scene if current_scene != null else root, "")
+
+
+## Takes values as `gdpilot scene --edit` does. A value that does not hold fails the run.
+func _give(path: String, node: Node, values: Dictionary, scene: Node, when: String) -> bool:
+	if setter == null:
+		setter = load(get_script().resource_path.get_base_dir().path_join("scene_edit.gd")).new()
+		setter.errors = errors
+		setter.plain = _plain
+		setter.playing = true
+	setter.scene_root = scene
+	var problem: String
+	if node == null:
+		problem = "no node '%s'" % path if path.begins_with("/") else setter._missing(path)
+		problem += when
+	else:
+		problem = setter.set_values(node, values)
+	if not problem.is_empty():
+		push_error("gdpilot: cannot set %s:%s: %s" % [path, ", ".join(values.keys()), problem])
+	return problem.is_empty()
 
 
 func _on(at: int, what: Callable) -> void:
@@ -477,6 +572,8 @@ func _physics_process(_delta: float) -> bool:
 
 func _process(_delta: float) -> bool:
 	frames += 1
+	if lazy:
+		_choose_drawing()
 	if recording:
 		# --fixed-fps makes each frame one tick, as in a replay, but runs as fast
 		# as it can. A person needs real time.

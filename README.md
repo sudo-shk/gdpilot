@@ -215,11 +215,12 @@ run ends when every step is settled.
 | `expect` | `Node/Path:property` with `op` `== != < <= > >=` and `value`, or a path with `exists` / `missing`. `within` retries for that many ticks |
 | `then` | Added to an `expect` or `when`: steps that start once it comes true, with `at` counted from that tick |
 | `shot` | Save a screenshot named this, to `--shots DIR` (default `shots`). See [Screenshots](#screenshots) |
+| `set` | Change `Node/Path:property` to `value` in the running game. See [Starting from another state](#starting-from-another-state) |
 | `expect_quit` | `true`: the game must quit, `within` that many ticks |
 
 Paths start at the current scene; `.` is its root, and `/root/Name` reaches autoloads.
 Optional: `watch_every`, `hash_every`, `allow_errors` (regexes), `ignore_state` (globs such as `*:wall_clock`),
-`timeout` (such as `"5m"`, for a scenario that needs longer than `--timeout`).
+`set` (see below), `draw_every_frame` (see [Screenshots](#screenshots)), `timeout` (such as `"5m"`, for a scenario that needs longer than `--timeout`).
 
 `==` compares numbers as numbers, also inside arrays and dictionaries, so `1` matches `1.0`.
 
@@ -227,6 +228,25 @@ A run fails on a failed expectation, any engine or script error, a crash, a time
 Each run may take `--timeout` (1 minute by default), or the scenario's `timeout` if that is longer.
 Raise it for a slow game, such as a 3D game compiling shaders on its first run. A run that times out
 reports the tick it had reached.
+
+### Starting from another state
+
+`set` gives nodes other values before the scene's and the autoloads' `_ready`, so variations of a run need no scene of their own:
+
+```json
+{
+  "set": {"Bot:skill": "weak", "/root/Game:level": 7},
+  "steps": [
+    {"at": 100, "set": "/root/Game:coins", "value": 500},
+    {"at": 101, "expect": "Shop/Buy:disabled", "op": "==", "value": false}
+  ]
+}
+```
+
+- Values are written as in [`scene --edit`](#scene). Your files do not change.
+- Use a step for nodes and values that only exist after `_ready`, or that `_ready` overwrites.
+- An unknown node or property, or a value that does not hold, fails the run, whatever `allow_errors` says.
+- The report lists what was set, because such a run does not prove that playing can reach that state.
 
 ## Screenshots
 
@@ -237,6 +257,10 @@ hidden virtual display that gdpilot starts and stops, never on your screen. It n
 - Rendering uses the Compatibility renderer, which works without a GPU. Projects made for Forward+
   or Mobile can look different, mostly in 3D lighting and shaders.
 - Runs that take screenshots are slower, so only those render; every other run stays headless.
+- Only the frames that a screenshot needs are drawn, plus a few before it, so a late screenshot costs
+  little. Every frame is drawn while the scene has GPU particles or a `VisibleOnScreenNotifier`, which
+  work only then. Set `"draw_every_frame": true` in the scenario for anything else that builds up over
+  drawn frames, such as a viewport that is never cleared, or a game that reads its own viewport.
 - With `--repeat`, only the first run of each seed saves its pictures.
 
 ## Determinism

@@ -1,13 +1,17 @@
+# The project's warning settings apply here too, and may turn warnings into errors.
+@warning_ignore_start("untyped_declaration", "inferred_declaration", "unsafe_property_access", "unsafe_method_access",
+		"unsafe_cast", "unsafe_call_argument", "return_value_discarded", "integer_division")
 extends RefCounted
 ## Reads and edits .tscn files through the engine. Loaded by runner.gd.
 ## Nothing here touches the project: results go to a file that Go puts in place.
 
-const NONE := "\u0000none"
+const NONE := "<none>"  # never a var_to_str() result, where text is quoted
 
 var errors: RefCounted  # runner.gd's ErrorLog
 var plain: Callable
 var warnings: Array[String] = []
 var scene_root: Node
+var playing := false  # sets values in a running game, where nothing is saved
 var coded: Dictionary = {}  # "instance id:name" of values that script code assigns
 
 
@@ -356,12 +360,28 @@ func _bad_name(parent: Node, name: String) -> String:
 
 ## Changes inside an instanced scene are only saved if it has editable children.
 func _make_editable(node: Node) -> void:
+	if playing:
+		return
 	while node != scene_root and node != null:
 		if node.owner != scene_root and node.owner != null:
 			scene_root.set_editable_instance(node.owner, true)
 			node = node.owner
 		else:
 			node = node.get_parent()
+
+
+## For a running game: like a set step, and also checks values inside a property.
+func set_values(node: Node, values: Dictionary) -> String:
+	var problem := _configure(node, {"values": values})
+	if not problem.is_empty():
+		return problem
+	for name: String in values:
+		if ":" in name:
+			var held: Variant = node.get_indexed(NodePath(name))
+			if (values[name] is float or values[name] is int) and not (
+					(held is float or held is int) and is_equal_approx(held, values[name])):
+				return "%s does not accept %s; it is %s" % [name, JSON.stringify(values[name]), JSON.stringify(describe(held))]
+	return ""
 
 
 func _configure(node: Node, op: Dictionary) -> String:
@@ -597,7 +617,7 @@ func _put(object: Object, name: String, value: Variant, verify := true) -> Strin
 	if parts.size() == 2:
 		var held: Variant = object.get(parts[0])
 		if held is Resource:
-			if not held.resource_path.is_empty() and not "::" in held.resource_path:
+			if not playing and not held.resource_path.is_empty() and not "::" in held.resource_path:
 				return "%s is the shared file %s; edit that instead" % [parts[0], held.resource_path]
 			return _put(held, parts[1], value)
 		var current: Variant = object.get_indexed(NodePath(name))

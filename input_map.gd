@@ -1,3 +1,6 @@
+# The project's warning settings apply here too, and may turn warnings into errors.
+@warning_ignore_start("untyped_declaration", "inferred_declaration", "unsafe_property_access", "unsafe_method_access",
+		"unsafe_cast", "unsafe_call_argument", "return_value_discarded", "integer_division")
 extends RefCounted
 ## Describes input actions, and turns key names into what project.godot stores.
 
