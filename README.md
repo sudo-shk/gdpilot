@@ -32,6 +32,16 @@ Download a binary from [Releases](https://github.com/sudo-shk/gdpilot/releases),
 go install github.com/sudo-shk/gdpilot@latest
 ```
 
+To update later:
+
+```bash
+gdpilot update                                  # replace this binary with the latest release
+gdpilot update --check                          # only say whether there is one
+```
+
+The download is compared with the release's checksums before anything is replaced. gdpilot never
+looks for updates by itself.
+
 `godot` must be on your `PATH`, or set `$GODOT` or `--godot` to the binary.
 
 ## Set up your agent
@@ -44,7 +54,7 @@ This teaches a coding agent when and how to use gdpilot, in the open
 [Agent Skills](https://agentskills.io) format. If the project has a `.claude` folder, it also
 writes `.claude/skills/gdpilot/SKILL.md` for Claude Code. If your agent reads another folder, add
 `--dir FOLDER`; repeat it, or separate folders with commas, to write several copies.
-Run it again after upgrading; `--force` replaces older copies. If any copy differs, none is written.
+Run it again after `gdpilot update`; `--force` replaces older copies. If any copy differs, none is written.
 
 ## Use
 

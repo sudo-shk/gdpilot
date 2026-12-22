@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +31,7 @@ const usage = `gdpilot: build and test Godot games without opening the editor
   gdpilot swarm   SCENARIO.json|DIR...   [flags]   run many in parallel
   gdpilot run                            [flags]   play the game yourself; --record FILE.json saves it for play
   gdpilot skill                          [flags]   print or --install instructions for agents
+  gdpilot update                         [flags]   install the latest release; --check only looks
 
 Every command takes --project DIR and --json. "gdpilot version" prints the version.
 Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
@@ -58,20 +58,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (bool, er
 		return true, nil
 	}
 	if args[0] == "--version" || args[0] == "version" {
-		version := "(unknown)"
-		if info, ok := debug.ReadBuildInfo(); ok {
-			version = info.Main.Version
-		}
-		fmt.Fprintln(stdout, "gdpilot", version)
+		fmt.Fprintln(stdout, "gdpilot", buildVersion())
 		return true, nil
 	}
 	commands := map[string]func(context.Context, *common, []string) (bool, error){
 		"check": runCheck, "inspect": runInspect, "play": runPlay, "swarm": runPlay,
 		"scene": runScene, "api": runAPI, "skill": runSkill, "input": runInput, "run": runGame,
+		"update": runUpdate,
 	}
 	command, ok := commands[args[0]]
 	if !ok {
-		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, input, play, swarm, run or skill", args[0])
+		return false, fmt.Errorf("unknown command %q; use check, inspect, scene, api, input, play, swarm, run, skill or update", args[0])
 	}
 	return command(ctx, newCommon(args[0], stdout, stderr), args[1:])
 }

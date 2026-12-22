@@ -9,6 +9,8 @@ compatibility: Needs gdpilot and Godot 4.5 or newer on PATH.
 
 Run commands from the folder with `project.godot`, or pass `--project DIR`. Add `--json` for
 machine-readable output. Exit codes: 0 passed, 1 problems found, 2 bad usage or setup.
+If a command or flag described here is missing, gdpilot is older than this file: ask the user to run
+`gdpilot update`.
 
 ## The loop
 
